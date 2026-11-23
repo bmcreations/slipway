@@ -16,30 +16,37 @@ import (
 
 const boardUsage = `usage: slipway board link [-qr] [-server url]
        slipway board rekey [-server url]
+       slipway board mirror [-apply plan.json] [flags]
 
   link    print the board view's link, which a phone on the tailnet opens
   rekey   replace the link's key: the old link stops working at once
+  mirror  copy the repository's board channel to GitHub issues, as its
+          .slipway.json says; see slipway board mirror -h
 
   -qr          also print the link as a QR code
   -server url  the slipway API (default: SLIPWAY_SERVER, then http://127.0.0.1:18470)
 `
 
-// runBoard is `slipway board link` and `slipway board rekey`. Both ask
-// slipway serve's loopback API; neither reads the board itself.
+// runBoard is `slipway board link`, `rekey` and `mirror`. link and rekey
+// ask slipway serve's loopback API and don't read the board. mirror reads
+// it through the vercel CLI, and with -apply writes one label per issue it
+// opens.
 func runBoard(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, boardUsage)
-		return usagef("want link or rekey")
+		return usagef("want link, rekey or mirror")
 	}
 	op := args[0]
 	switch op {
 	case "-h", "-help", "--help", "help":
 		fmt.Fprint(stdout, boardUsage)
 		return nil
+	case "mirror":
+		return runMirror(ctx, args[1:], stdout, stderr)
 	case "link", "rekey":
 	default:
 		fmt.Fprint(stderr, boardUsage)
-		return usagef("unknown subcommand %q; want link or rekey", op)
+		return usagef("unknown subcommand %q; want link, rekey or mirror", op)
 	}
 	fs := flag.NewFlagSet("board "+op, flag.ContinueOnError)
 	fs.SetOutput(stderr)
