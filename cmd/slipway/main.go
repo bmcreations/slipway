@@ -27,7 +27,7 @@ var commands map[string]command
 func init() {
 	commands = map[string]command{
 		"serve":   {"serve the build API on loopback and install links over TLS", runServe},
-		"build":   {"build, upload and check an app (not built yet)", runBuild},
+		"build":   {"build this repository's app, upload it and check its link", runBuild},
 		"version": {"print the version", runVersion},
 		"help":    {"show this help", runHelp},
 	}
@@ -104,8 +104,4 @@ func runVersion(_ context.Context, _ []string, stdout, _ io.Writer) error {
 	}
 	fmt.Fprintln(stdout, "slipway", v)
 	return nil
-}
-
-func runBuild(_ context.Context, _ []string, _, _ io.Writer) error {
-	return errors.New("not built yet")
 }

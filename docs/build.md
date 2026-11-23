@@ -14,9 +14,11 @@ recipe has only one.
 | `-configuration name` | iOS: build this configuration instead of the recipe's, e.g. `Release`. |
 | `-C dir` | Start looking for `.slipway.json` in `dir` instead of the current directory. |
 | `-config path` | Use this file instead of looking for one. |
-| `-server url` | The slipway API. Default: the file's `server`, then `SLIPWAY_SERVER`, then `http://127.0.0.1:18470`. |
+| `-server url` | The slipway API. Default: the file's `server`, then `SLIPWAY_SERVER`, then `http://127.0.0.1:18470`. Plain `http` only to a loopback address; another machine needs `https`. |
 | `-v` | Stream the build's output. By default it goes to the log only, and the last lines are printed on failure. |
 | `-no-verify` | Skip fetching the install link after the upload. |
+| `-json` | Print the upload's answer as one JSON object on stdout: the build, `links`, `pruned`, and `projectLink`. Progress stays on stderr. |
+| `-o path` | Also copy the uploaded IPA or APK to `path`. |
 
 The build runs in your shell, with your environment and keychain, so it signs
 the way Xcode does when you build by hand. A server that ran builds would sign
@@ -45,14 +47,16 @@ code from a path they named.
 5. **Uploads** the IPA or APK with its metadata and the build log, capped at
    the last 4 MiB, to `POST /api/builds`.
 6. **Checks the link** without any credential, as a phone fetches it: the
-   install page, then for iOS the manifest, a `HEAD` of the IPA and its full
-   size. A link that fails here would fail on the phone.
+   install page, for iOS the manifest, which must point at the IPA, then a
+   `HEAD` of the IPA or APK, whose size must match the file uploaded. A link
+   that fails here would fail on the phone. If this Mac can't resolve its own
+   tailnet name, the check asks `tailscale` for the address.
 
 It ends with:
 
 ```
 OK https://mac.example.ts.net:18471/i/<build key>/
-  example ios 1.4 (272.1122.2158) Debug, main @ 6dc6277, development profile, 12 devices
+  example, ios, 1.4 (272.1122.2158), Debug, development, 12 provisioned devices, main @ 6dc6277b
   install: itms-services://?action=download-manifest&url=...
   latest example build, always: https://mac.example.ts.net:18471/i/<project key>/
 ```

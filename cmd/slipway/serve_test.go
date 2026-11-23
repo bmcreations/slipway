@@ -133,8 +133,8 @@ func TestCommands(t *testing.T) {
 		}
 	}
 	errb.Reset()
-	if code := run(context.Background(), []string{"build"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "not built yet") {
-		t.Fatalf("build: %d %q", code, errb.String())
+	if code := run(context.Background(), []string{"build", "windows"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), `platform "windows"`) {
+		t.Fatalf("build with a bad platform: %d %q", code, errb.String())
 	}
 	errb.Reset()
 	if code := run(context.Background(), []string{"deploy"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), `unknown command "deploy"`) {

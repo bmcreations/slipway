@@ -36,7 +36,7 @@ Unknown fields are refused, so a typo fails before anything builds.
 | `version` | required | `1`. |
 | `name` | required | The project: lowercase letters, digits and dashes, at most 40. It appears in install links and names the project on the Builds page. |
 | `label` | | A display name, at most 80 characters. |
-| `server` | | The slipway API to upload to. Default: `SLIPWAY_SERVER`, then `http://127.0.0.1:18470`. |
+| `server` | | The slipway API to upload to. Default: `SLIPWAY_SERVER`, then `http://127.0.0.1:18470`. Plain `http` only to a loopback address; another machine needs `https`. |
 | `ios`, `android` | at least one | A recipe per platform. |
 
 ## `ios`
@@ -78,8 +78,11 @@ replaced in `preSteps`, `steps` and `app`:
 | --- | --- |
 | `{configuration}` | The configuration for this build. |
 | `{derivedData}` | `~/Library/Caches/slipway/derived/<name>/ios`. Kept between builds so they are incremental. |
-| `{buildNumber}` | The stamped build number, or empty without `buildNumber`. |
+| `{buildNumber}` | The stamped build number. |
 | `{scheme}`, `{team}` | The fields of the same name. |
+
+A placeholder with no value, such as `{buildNumber}` without `buildNumber` or
+`{team}` without `team`, stops the build rather than expanding to nothing.
 
 A recipe that wraps a build script:
 
