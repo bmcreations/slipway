@@ -216,7 +216,11 @@ func (c *Cache) read(ctx context.Context) (*Snapshot, error) {
 	}
 	wg.Wait()
 
-	snap := &Snapshot{Viewer: viewer, Channels: channels, Tasks: tasks, Truncated: truncated, FetchedAt: c.now()}
+	// Empty lists, not nil, so GET /api/board answers [] and not null.
+	snap := &Snapshot{
+		Viewer: viewer, Channels: nonNil(channels), Tasks: nonNil(tasks), Truncated: truncated,
+		Finished: []Thread{}, Recent: []Thread{}, Mentions: []Thread{}, FetchedAt: c.now(),
+	}
 	var firstErr error
 	for _, r := range results {
 		if r.err != nil {
@@ -249,6 +253,13 @@ func (c *Cache) read(ctx context.Context) (*Snapshot, error) {
 		}
 	}
 	return snap, nil
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 // mentionsIn reports whether t's root or latest reply names the viewer,

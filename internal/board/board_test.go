@@ -197,6 +197,26 @@ func TestRefreshRunsOnlyReadVerbs(t *testing.T) {
 	}
 }
 
+func TestEmptyBoardEncodesEmptyLists(t *testing.T) {
+	f := newFake(t)
+	f.set("whoami", map[string]any{"actor": me, "principal": me, "kind": "person", "handle": "pat", "name": "Pat Example", "board": testBoard, "can": map[string]any{}})
+	f.set("channels", map[string]any{"channels": []map[string]string{}, "next": nil})
+	f.set("tasks-first", map[string]any{"tasks": []Thread{}, "cursor": "c1"})
+	c := NewCache(f.client(), time.Minute, t.Logf)
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(c.Status().Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"channels", "tasks", "finished", "recent", "mentions"} {
+		if !strings.Contains(string(raw), `"`+k+`":[]`) {
+			t.Errorf("%s is not [] in %s", k, raw)
+		}
+	}
+}
+
 func TestSnapshotAndViews(t *testing.T) {
 	f := newFake(t)
 	standard(f)
