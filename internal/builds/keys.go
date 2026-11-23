@@ -44,8 +44,8 @@ func Redact(k string) string {
 }
 
 // ProjectKeys holds each project's key, for the link that always shows its
-// latest builds. They live beside builds.json rather than with the builds,
-// so a purged cache does not change a link a tester bookmarked.
+// latest builds. They live in keys.json in the data directory, outside
+// builds/, so clearing the builds does not change a link a tester bookmarked.
 type ProjectKeys struct {
 	path string
 	mu   sync.Mutex

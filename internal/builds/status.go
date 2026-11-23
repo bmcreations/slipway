@@ -22,8 +22,8 @@ const (
 	MaxStatusItems = 200
 )
 
-// DefaultStatusSource is what status.json, the single file beside
-// builds.json, is called in the merged status.
+// DefaultStatusSource is the source name ReadStatus gives its single file.
+// slipway serve passes no single file, and PUT /api/status refuses the name.
 const DefaultStatusSource = "default"
 
 // StatusFile is one writer's status: status/<source>.json, or status.json.
