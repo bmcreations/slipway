@@ -41,7 +41,9 @@ const mcpInstructions = `slipway keeps development builds of iOS and Android app
 
 The build tool runs slipway build for an app repository in the background and answers at once with a job. Poll the job with build_status, which waits up to wait_seconds for it to finish, until its state is succeeded (result holds the build and its links), failed or canceled. build_cancel stops it.
 
-slipway does not install anything on a device. To install a build on a device or simulator, use loupe, giving it the build's file link.`
+slipway does not install anything on a device. To install a build on a device or simulator, use loupe, giving it the build's file link.
+
+When slipway serve was started with -board-url, board_link answers the link a phone on the tailnet opens to read that Vercel Board. Anyone holding the link can read every channel on it, so give it only to the board's owner.`
 
 // runMCP is `slipway mcp`: an MCP server on stdin and stdout. Nothing but
 // JSON-RPC may reach stdout, so each build runs with its stdout captured
@@ -305,6 +307,19 @@ func addAPITools(s *mcp.Server, c *apiClient) {
 			return nil, server.StatusResponse{}, apiError(err)
 		}
 		return answer(st)
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "board_link",
+		Description: "The board view's link: a page a phone on the tailnet opens to read the Vercel Board slipway serve shows. " +
+			"Fails when slipway serve runs without -board-url. Anyone holding the link can read every channel on the board.",
+		Annotations: readOnlyTool(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, server.BoardLinkResponse, error) {
+		var l server.BoardLinkResponse
+		if err := c.get(ctx, "/api/board/link", &l); err != nil {
+			return nil, server.BoardLinkResponse{}, apiError(err)
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: l.Link}}}, l, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{

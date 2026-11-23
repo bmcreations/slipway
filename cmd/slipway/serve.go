@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bmcreations/slipway/internal/board"
 	"github.com/bmcreations/slipway/internal/builds"
 	"github.com/bmcreations/slipway/internal/loupereg"
 	"github.com/bmcreations/slipway/internal/server"
@@ -31,6 +33,8 @@ type serveOptions struct {
 	maxUpload                   int64
 	loupe, loupeTokenFile       string
 	loupeTokenExplicit          bool
+	boardURL, vercel            string
+	boardRefresh                time.Duration
 }
 
 // lookupHost resolves --public-url's host when --public-addr is not given.
@@ -67,6 +71,9 @@ func parseServeFlags(args []string, stderr io.Writer) (serveOptions, error) {
 	fs.Int64Var(&o.maxUpload, "max-upload", builds.DefaultMaxUploadBytes, "largest IPA or APK accepted, in bytes")
 	fs.StringVar(&o.loupe, "loupe", "https://localhost:18456", `loupe to register with as an extension; "" turns registration off`)
 	fs.StringVar(&o.loupeTokenFile, "loupe-token-file", defaultLoupeTokenFile(), "loupe's token (LOUPE_TOKEN wins unless this is set)")
+	fs.StringVar(&o.boardURL, "board-url", "", "Vercel Board to show at /board/, as `vercel board whoami --json` prints it (default: board view off)")
+	fs.StringVar(&o.vercel, "vercel", "vercel", "vercel CLI the board view reads the board through")
+	fs.DurationVar(&o.boardRefresh, "board-refresh", board.DefaultRefresh, "how often the board view reads the board again")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: slipway serve --public-url https://HOST:PORT --cert FILE --key FILE [flags]")
 		fs.PrintDefaults()
@@ -110,7 +117,37 @@ func parseServeFlags(args []string, stderr io.Writer) (serveOptions, error) {
 			return o, usagef("--loupe %q: %v", o.loupe, err)
 		}
 	}
+	if o.boardURL != "" {
+		if err := board.CheckURL(o.boardURL); err != nil {
+			return o, usagef("--board-url %q: %v", o.boardURL, err)
+		}
+		if o.boardRefresh < 10*time.Second {
+			return o, usagef("--board-refresh: at least 10s; each refresh runs several vercel calls")
+		}
+	}
 	return o, nil
+}
+
+// lookPath finds the vercel CLI. Tests replace it.
+var lookPath = exec.LookPath
+
+// openBoard is the board view's cache and key, or nil, nil when
+// --board-url is not given. A vercel CLI that cannot be found fails serve;
+// one that cannot read the board yet is only logged by the cache's first
+// refresh, which runs after the listeners are up.
+func openBoard(o serveOptions, logf func(string, ...any)) (*board.Cache, *builds.KeyFile, error) {
+	if o.boardURL == "" {
+		return nil, nil, nil
+	}
+	bin, err := lookPath(o.vercel)
+	if err != nil {
+		return nil, nil, fmt.Errorf("--vercel %q: %w; the board view reads the board through the vercel CLI", o.vercel, err)
+	}
+	key, err := builds.NewKeyFile(filepath.Join(o.data, "board.key"))
+	if err != nil {
+		return nil, nil, err
+	}
+	return board.NewCache(&board.Client{Bin: bin, URL: o.boardURL}, o.boardRefresh, logf), key, nil
 }
 
 // checkLoopback refuses an API address another machine could reach: the
@@ -194,10 +231,18 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	if err != nil {
 		return err
 	}
-	srv, err := server.New(server.Config{
+	cache, boardKey, err := openBoard(o, logf)
+	if err != nil {
+		return err
+	}
+	cfg := server.Config{
 		Store: store, Keys: keys, StatusDir: filepath.Join(o.data, "status"),
 		PublicBase: o.publicURL, Keep: o.keep, MaxUpload: o.maxUpload, Logf: logf,
-	})
+	}
+	if cache != nil {
+		cfg.Board, cfg.BoardKey = cache, boardKey
+	}
+	srv, err := server.New(cfg)
 	if err != nil {
 		return err
 	}
@@ -234,6 +279,17 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	go func() { errc <- fmt.Errorf("API listener: %w", apiSrv.Serve(apiLn)) }()
 	go func() { errc <- fmt.Errorf("install-link listener: %w", pubSrv.ServeTLS(pubLn, "", "")) }()
 
+	boardDone := make(chan struct{})
+	boardCtx, boardCancel := context.WithCancel(ctx)
+	defer boardCancel()
+	if cache != nil {
+		fmt.Fprintf(stdout, "slipway: board view on %s/board/, read every %s\n", apiURL, cache.Interval())
+		go func() { defer close(boardDone); cache.Run(boardCtx) }()
+	} else {
+		close(boardDone)
+		fmt.Fprintln(stdout, "slipway: board view off (set --board-url)")
+	}
+
 	var reg *loupereg.Registrar
 	regDone := make(chan struct{})
 	regCtx, regCancel := context.WithCancel(ctx)
@@ -258,7 +314,9 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	case runErr = <-errc:
 	}
 	regCancel()
+	boardCancel()
 	<-regDone
+	<-boardDone
 	if reg != nil {
 		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := reg.Unregister(uctx); err != nil {

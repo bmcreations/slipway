@@ -171,10 +171,6 @@ func (c *Cache) whoami(ctx context.Context) (Viewer, error) {
 	return got, nil
 }
 
-// Check asks the CLI who it reads the board as, and logs it. serve calls
-// it at startup; a failure is the caller's to log, and Refresh asks again.
-func (c *Cache) Check(ctx context.Context) (Viewer, error) { return c.whoami(ctx) }
-
 func (c *Cache) read(ctx context.Context) (*Snapshot, error) {
 	viewer, err := c.whoami(ctx)
 	if err != nil {
