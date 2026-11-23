@@ -35,8 +35,12 @@ args = ["mcp"]
 ```
 
 Grok Build also reads Claude Code's `~/.claude.json` and a project's
-`.mcp.json`, so the Claude Code registration above already reaches Grok;
-register it in one of the two, not both.
+`.mcp.json`, so the Claude Code registration above already reaches Grok. If
+both name a server `slipway`, Grok keeps the one in its own
+`~/.grok/config.toml` and drops the other; `grok mcp doctor` shows which.
+That also means a Grok set to approve every tool call gets `build`, `rekey`
+and `delete_build` from a Claude Code registration, and runs them without
+asking (see [Tools](#tools)).
 
 Each of these also takes a project scope (`claude mcp add -s project`,
 `grok mcp add -s project`, or `.codex/config.toml` in a trusted project).
