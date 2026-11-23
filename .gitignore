@@ -1,0 +1,11 @@
+# Built binary. Anchored: an unanchored `slipway` also matches cmd/slipway/.
+/slipway
+/dist/
+
+# TLS material.
+*.crt
+*.key
+*.pem
+
+# Claude Code session scratch state.
+.claude/state/
