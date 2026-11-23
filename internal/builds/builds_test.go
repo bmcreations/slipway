@@ -137,6 +137,76 @@ func TestRepoConfigValidate(t *testing.T) {
 	}
 }
 
+func TestBoardOnlyConfig(t *testing.T) {
+	p := filepath.Join(t.TempDir(), ConfigFile)
+	write := func(raw string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"version":1,"name":"example","board":{"channel":"app","mirror":{"to":"github","repo":"acme/app"}}}`)
+	c, err := LoadRepoConfig(p)
+	if err != nil {
+		t.Fatalf("a board-only config must load: %v", err)
+	}
+	if len(c.Platforms()) != 0 || c.Board.Channel != "app" || c.Board.Mirror.Repo != "acme/app" {
+		t.Fatalf("config %+v", c)
+	}
+	if k := c.Board.Mirror.KindLabels(); len(k) != 2 || k["bug"] != "bug" || k["feature"] != "enhancement" {
+		t.Fatalf("default kinds %v", k)
+	}
+	write(`{"version":1,"name":"example","board":{"channel":"app","mirror":{"to":"github","repo":"acme/app","kinds":{"test":"testing"}}}}`)
+	if c, err = LoadRepoConfig(p); err != nil || len(c.Board.Mirror.KindLabels()) != 1 {
+		t.Fatalf("kinds: %v %v", c.Board.Mirror.KindLabels(), err)
+	}
+	write(`{"version":1,"name":"example","board":{"channel":"app","mirorr":{}}}`)
+	if _, err := LoadRepoConfig(p); err == nil || !strings.Contains(err.Error(), "mirorr") {
+		t.Fatalf("misspelt field: err = %v, want it named", err)
+	}
+	write(`{"version":1,"name":"example","board":{"channel":"app","mirror":{"to":"gitlab","repo":"acme/app"}}}`)
+	if _, err := LoadRepoConfig(p); err == nil || !strings.Contains(err.Error(), "not supported yet") {
+		t.Fatalf("to gitlab: err = %v, want not supported yet", err)
+	}
+}
+
+func TestBoardConfigValidate(t *testing.T) {
+	valid := func() RepoConfig {
+		return RepoConfig{Version: 1, Name: "example", Board: &BoardConfig{Channel: "team/app",
+			Mirror: &MirrorConfig{To: "github", Repo: "acme/app.js", Kinds: map[string]string{"bug": "type: bug"}}}}
+	}
+	if err := valid().Validate(); err != nil {
+		t.Fatalf("valid config refused: %v", err)
+	}
+	if c := valid(); func() error { c.Board.Mirror = nil; return c.Validate() }() != nil {
+		t.Fatal("a board block with no mirror refused")
+	}
+	cases := map[string]func(c *RepoConfig){
+		"no channel":         func(c *RepoConfig) { c.Board.Channel = "" },
+		"flag channel":       func(c *RepoConfig) { c.Board.Channel = "--ensure" },
+		"message id channel": func(c *RepoConfig) { c.Board.Channel = "msg_00ab_1" },
+		"number channel":     func(c *RepoConfig) { c.Board.Channel = "812" },
+		"upper channel":      func(c *RepoConfig) { c.Board.Channel = "App" },
+		"no to":              func(c *RepoConfig) { c.Board.Mirror.To = "" },
+		"no repo":            func(c *RepoConfig) { c.Board.Mirror.Repo = "" },
+		"repo no owner":      func(c *RepoConfig) { c.Board.Mirror.Repo = "app" },
+		"repo dot":           func(c *RepoConfig) { c.Board.Mirror.Repo = "acme/.." },
+		"repo flag":          func(c *RepoConfig) { c.Board.Mirror.Repo = "-x/app" },
+		"empty kinds":        func(c *RepoConfig) { c.Board.Mirror.Kinds = map[string]string{} },
+		"bad kind":           func(c *RepoConfig) { c.Board.Mirror.Kinds = map[string]string{"Bug": "bug"} },
+		"label with comma":   func(c *RepoConfig) { c.Board.Mirror.Kinds = map[string]string{"bug": "bug,wontfix"} },
+		"label flag":         func(c *RepoConfig) { c.Board.Mirror.Kinds = map[string]string{"bug": "-x"} },
+		"no board no build":  func(c *RepoConfig) { c.Board = nil },
+	}
+	for name, mutate := range cases {
+		c := valid()
+		mutate(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestKeyShape(t *testing.T) {
 	a, b := NewKey(), NewKey()
 	if !ValidKey(a) || !ValidKey(b) || a == b {
