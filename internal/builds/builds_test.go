@@ -150,6 +150,59 @@ func TestKeyShape(t *testing.T) {
 	}
 }
 
+func TestKeyFilePersistAndRekey(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "board.key")
+	kf, err := NewKeyFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("the key file exists before a key was asked for: %v", err)
+	}
+	if kf.Match("") || kf.Match(NewKey()) {
+		t.Fatal("a key matched before one was made")
+	}
+	k1, err := kf.Key()
+	if err != nil || !ValidKey(k1) {
+		t.Fatalf("Key() = %q %v", k1, err)
+	}
+	if len(k1) != len(NewKey()) {
+		t.Fatalf("key %d chars, an install key is %d", len(k1), len(NewKey()))
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key file mode: %v %v", fi.Mode(), err)
+	}
+	again, err := NewKeyFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Match(k1) {
+		t.Fatal("the key did not survive a restart")
+	}
+	if k, _ := again.Key(); k != k1 {
+		t.Fatalf("reloaded key %q, want %q", k, k1)
+	}
+	k2, err := again.Rekey()
+	if err != nil || k2 == k1 || !ValidKey(k2) {
+		t.Fatalf("rekey: %q %v", k2, err)
+	}
+	if again.Match(k1) || !again.Match(k2) || again.Match(k2[:len(k2)-1]) {
+		t.Fatal("after rekey, want only the new key to match")
+	}
+	if third, _ := NewKeyFile(p); !third.Match(k2) {
+		t.Fatal("the new key was not written")
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key file mode after rekey: %v %v", fi.Mode(), err)
+	}
+	if err := os.WriteFile(p, []byte("not a key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewKeyFile(p); err == nil {
+		t.Fatal("a file that holds no key loaded")
+	}
+}
+
 func TestProjectKeysPersistAndRekey(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "build-keys.json")
 	pk, err := NewProjectKeys(p)
