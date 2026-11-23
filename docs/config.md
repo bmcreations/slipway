@@ -1,0 +1,125 @@
+# `.slipway.json`
+
+`.slipway.json` sits in an app's repository and says how to build it.
+`slipway build` looks for it in the current directory and each parent up to
+the repository root.
+
+Only `slipway build` reads the file, in your shell. The server never sees the
+commands it names. Treat it like a Makefile: whoever can change it can run
+commands as you the next time you build.
+
+Unknown fields are refused, so a typo fails before anything builds.
+
+```json
+{
+  "version": 1,
+  "name": "example",
+  "label": "Example",
+  "ios": {
+    "scheme": "Example",
+    "workspace": "Example.xcworkspace",
+    "team": "ABCDE12345",
+    "configuration": "Debug",
+    "buildNumber": { "from": "pbxproj", "path": "Example.xcodeproj/project.pbxproj" }
+  },
+  "android": {
+    "steps": [["./gradlew", ":app:assembleDebug"]],
+    "apk": "app/build/outputs/apk/debug/*.apk"
+  }
+}
+```
+
+## Top level
+
+| Field | | |
+| --- | --- | --- |
+| `version` | required | `1`. |
+| `name` | required | The project: lowercase letters, digits and dashes, at most 40. It appears in install links and names the project on the Builds page. |
+| `label` | | A display name, at most 80 characters. |
+| `server` | | The slipway API to upload to. Default: `SLIPWAY_SERVER`, then `http://127.0.0.1:18470`. |
+| `ios`, `android` | at least one | A recipe per platform. |
+
+## `ios`
+
+Set `scheme` and exactly one of `project` and `workspace`, and slipway runs
+`xcodebuild` for you:
+
+```sh
+xcodebuild build -scheme <scheme> -workspace <workspace> \
+  -destination generic/platform=iOS -configuration <configuration> \
+  -derivedDataPath <derivedData> \
+  DEVELOPMENT_TEAM=<team> CURRENT_PROJECT_VERSION=<buildNumber>
+```
+
+then asks `xcodebuild -showBuildSettings` where the `.app` went.
+
+If the repository has its own build script, give `steps` instead, and `app`
+for the path of the `.app` they produce. slipway doesn't run `xcodebuild`
+then.
+
+| Field | | |
+| --- | --- | --- |
+| `dir` | | Where commands run, relative to `.slipway.json`. Default: its directory. |
+| `scheme` | without `steps` | |
+| `project`, `workspace` | one, without `steps` | Relative to `dir`. |
+| `team` | | A 10-character team ID. Passed as `DEVELOPMENT_TEAM`, and the built app's signing team must match it. |
+| `configuration` | | Default `Debug`. `slipway build -configuration Release` overrides it for one build. |
+| `buildNumber` | | Stamps a fresh build number on each build. See below. |
+| `preSteps` | | Commands to run before the build, e.g. to generate a project. |
+| `steps` | | Commands that build the app, in place of `xcodebuild`. |
+| `app` | with `steps` | The built `.app`, relative to `dir`. |
+| `bundleId` | | `built` or empty to take the built app's. Otherwise the built app's bundle ID must equal it. |
+| `allowProvisioningUpdates` | | Pass `-allowProvisioningUpdates`. This lets Xcode register devices and change profiles in your developer account, so leave it off unless you want that. |
+
+Each command is an argument list, run without a shell. These placeholders are
+replaced in `preSteps`, `steps` and `app`:
+
+| Placeholder | |
+| --- | --- |
+| `{configuration}` | The configuration for this build. |
+| `{derivedData}` | `~/Library/Caches/slipway/derived/<name>/ios`. Kept between builds so they are incremental. |
+| `{buildNumber}` | The stamped build number, or empty without `buildNumber`. |
+| `{scheme}`, `{team}` | The fields of the same name. |
+
+A recipe that wraps a build script:
+
+```json
+"ios": {
+  "team": "ABCDE12345",
+  "buildNumber": { "from": "pbxproj", "path": "Example.xcodeproj/project.pbxproj" },
+  "steps": [[
+    "./Scripts/build.sh", "-destination", "generic/platform=iOS",
+    "-configuration", "{configuration}", "-derivedDataPath", "{derivedData}",
+    "CURRENT_PROJECT_VERSION={buildNumber}"
+  ]],
+  "app": "{derivedData}/Build/Products/{configuration}-iphoneos/Example.app"
+}
+```
+
+### `buildNumber`
+
+iOS installs over an app only when the new build number is higher, and a log
+exported from the phone names the build that wrote it. `buildNumber` makes
+each build's number unique and increasing.
+
+| Field | | |
+| --- | --- | --- |
+| `from` | required | `pbxproj`: the base is the highest `CURRENT_PROJECT_VERSION` in `path`. |
+| `path` | required | Relative to `dir`. |
+| `format` | | Default `{base}.{MMDD}.{HHMM}`, e.g. `272.1122.2158`. Digits, dots and the placeholders `{base}`, `{MMDD}`, `{HHMM}`. |
+
+The project file isn't changed. The number goes to `xcodebuild` as
+`CURRENT_PROJECT_VERSION`, or to your steps as `{buildNumber}`.
+
+## `android`
+
+| Field | | |
+| --- | --- | --- |
+| `dir` | | As for iOS. |
+| `preSteps` | | |
+| `steps` | required | The commands that build the APK. No placeholders. |
+| `apk` | required | A glob, relative to `dir`, that must match exactly one file after the steps run. |
+| `bundleId` | | As for iOS: the APK's package name must equal it. |
+
+slipway reads the package name, version name and version code from the APK
+with `aapt2 dump badging`, from the Android SDK's newest build-tools.
