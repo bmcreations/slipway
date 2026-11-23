@@ -352,7 +352,8 @@ func (u *Upload) WriteApp(r io.Reader) error {
 	return nil
 }
 
-// WriteLog stores the build's log, at most max bytes.
+// WriteLog stores the build's log, at most max bytes. A longer log is
+// refused as invalid (IsInvalid), not as a failure on this Mac.
 func (u *Upload) WriteLog(r io.Reader, max int64) error {
 	f, err := os.OpenFile(filepath.Join(u.dir, "build.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -366,7 +367,7 @@ func (u *Upload) WriteLog(r io.Reader, max int64) error {
 		return err
 	}
 	if n > max {
-		return fmt.Errorf("log is over %d bytes; send its tail", max)
+		return invalid(fmt.Errorf("log is over %d bytes; send its tail", max))
 	}
 	u.hasLog = true
 	return nil

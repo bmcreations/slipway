@@ -24,6 +24,10 @@ const DefaultKeep = 10
 // DefaultMaxUploadBytes bounds one uploaded IPA or APK.
 const DefaultMaxUploadBytes int64 = 2 << 30
 
+// MaxLogBytes bounds an upload's build log. `slipway build` sends the tail
+// of a longer one, and the server refuses more.
+const MaxLogBytes int64 = 4 << 20
+
 // DefaultServer is where `slipway serve` listens for the API unless told
 // otherwise.
 const DefaultServer = "http://127.0.0.1:18470"

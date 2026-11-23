@@ -357,3 +357,22 @@ func TestStatusParseAndRead(t *testing.T) {
 		t.Fatalf("after delete: %+v", files)
 	}
 }
+
+func TestWriteLogOverCapIsInvalid(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.NewUpload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Abort()
+	err = u.WriteLog(strings.NewReader("0123456789"), 4)
+	if err == nil || !IsInvalid(err) {
+		t.Fatalf("log over the cap: %v, want an invalid-upload error", err)
+	}
+	if err := u.WriteLog(strings.NewReader("0123"), 4); err != nil {
+		t.Fatalf("log at the cap: %v", err)
+	}
+}
