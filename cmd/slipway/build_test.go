@@ -63,7 +63,7 @@ func TestPbxprojTeam(t *testing.T) {
 	for _, tc := range []struct {
 		name, pbx, want string
 	}{
-		{"one team, many targets", "DEVELOPMENT_TEAM = SC677X4LH6;\nDEVELOPMENT_TEAM = SC677X4LH6;", "SC677X4LH6"},
+		{"one team, many targets", "DEVELOPMENT_TEAM = QRSTU67890;\nDEVELOPMENT_TEAM = QRSTU67890;", "QRSTU67890"},
 		{"quoted, empty and inherited values", "DEVELOPMENT_TEAM = \"\";\nDEVELOPMENT_TEAM = \"$(inherited)\";\nDEVELOPMENT_TEAM = \"ABCDE12345\";", "ABCDE12345"},
 		{"sdk condition", "\"DEVELOPMENT_TEAM[sdk=iphoneos*]\" = ABCDE12345;", "ABCDE12345"},
 		{"two teams", "DEVELOPMENT_TEAM = ABCDE12345;\nDEVELOPMENT_TEAM = ZYXWV98765;", ""},
