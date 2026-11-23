@@ -546,24 +546,25 @@ func (s *Server) handleProjectItem(w http.ResponseWriter, r *http.Request, rest 
 		writeError(w, http.StatusNotFound, "no such route; GET /api/builds/projects/{name}/qr.png or POST /api/builds/projects/{name}/rekey")
 		return
 	}
+	method := http.MethodPost
 	if op == "qr.png" {
-		if !allow(w, r, http.MethodGet) {
-			return
-		}
-		// A GET makes no key for a name with no builds.
-		if len(s.store.List(name, "")) == 0 {
-			writeError(w, http.StatusNotFound, "no builds for project %q", name)
-			return
-		}
+		method = http.MethodGet
+	}
+	if !allow(w, r, method) {
+		return
+	}
+	// Neither route makes a key for a name with no builds.
+	if len(s.store.List(name, "")) == 0 {
+		writeError(w, http.StatusNotFound, "no builds for project %q", name)
+		return
+	}
+	if op == "qr.png" {
 		key, err := s.keys.Key(name)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "%v", err)
 			return
 		}
 		serveQR(w, s.keyLink(key))
-		return
-	}
-	if !allow(w, r, http.MethodPost) {
 		return
 	}
 	key, err := s.keys.Rekey(name)

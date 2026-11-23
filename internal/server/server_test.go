@@ -844,6 +844,11 @@ func TestProjects(t *testing.T) {
 		}
 	}
 
+	// A rekey mints no link for a name with no builds.
+	if w = e.do(t, httptest.NewRequest(http.MethodPost, "/api/builds/projects/nobody/rekey", nil)); w.Code != 404 {
+		t.Errorf("rekey a project with no builds: %d %s, want 404", w.Code, w.Body)
+	}
+
 	w = e.do(t, httptest.NewRequest(http.MethodPost, "/api/builds/projects/example/rekey", nil))
 	var rk ProjectRekeyResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &rk)
