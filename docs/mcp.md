@@ -51,7 +51,7 @@ To check the connection without starting a model session:
 
 ```sh
 claude mcp list      # slipway: ... - ✔ Connected
-grok mcp doctor      # handshake OK, 10 tools discovered
+grok mcp doctor      # handshake OK, 11 tools discovered
 ```
 
 `-server url` picks the API address. Without it the tools use
@@ -73,11 +73,16 @@ resolves the address the way `slipway build` does, so a `server` in the app's
 | `build` | Starts a build of the app in `dir`. Returns a job. | destructive |
 | `build_status` | Waits for a job and returns its state, the end of its log, and on success the build and its links. | read-only |
 | `build_cancel` | Stops a job and every process its build started. | |
+| `board_link` | The board view's link, when `slipway serve` runs with `-board-url`. See [board.md](board.md). | read-only |
 
 `build` is marked destructive because an upload prunes the oldest unpinned
 builds past the server's `-keep`. A client that asks before destructive tools
 will ask before each build; a client set to approve every tool won't ask
 before `build`, `rekey` or `delete_build`.
+
+The board link has no rekey tool for that reason: a client approving every
+tool could replace it and break the owner's bookmark without asking. Run
+`slipway board rekey` instead.
 
 Every result carries its links as text: the build's page, its install link
 (`itms-services://` on iOS, the APK on Android), the file, and for iOS the
