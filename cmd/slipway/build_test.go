@@ -59,6 +59,80 @@ func TestStampBuildNumber(t *testing.T) {
 	}
 }
 
+func TestPbxprojTeam(t *testing.T) {
+	for _, tc := range []struct {
+		name, pbx, want string
+	}{
+		{"one team, many targets", "DEVELOPMENT_TEAM = SC677X4LH6;\nDEVELOPMENT_TEAM = SC677X4LH6;", "SC677X4LH6"},
+		{"quoted, empty and inherited values", "DEVELOPMENT_TEAM = \"\";\nDEVELOPMENT_TEAM = \"$(inherited)\";\nDEVELOPMENT_TEAM = \"ABCDE12345\";", "ABCDE12345"},
+		{"sdk condition", "\"DEVELOPMENT_TEAM[sdk=iphoneos*]\" = ABCDE12345;", "ABCDE12345"},
+		{"two teams", "DEVELOPMENT_TEAM = ABCDE12345;\nDEVELOPMENT_TEAM = ZYXWV98765;", ""},
+		{"none", "CURRENT_PROJECT_VERSION = 272;\nDEVELOPMENT_TEAM = \"\";", ""},
+		{"not a team ID", "DEVELOPMENT_TEAM = abc;", ""},
+	} {
+		got, err := pbxprojTeam([]byte(tc.pbx))
+		if tc.want == "" {
+			if err == nil {
+				t.Errorf("%s: got %q, want an error", tc.name, got)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+	_, err := pbxprojTeam([]byte("DEVELOPMENT_TEAM = ABCDE12345;\nDEVELOPMENT_TEAM = ZYXWV98765;"))
+	if err == nil || !strings.Contains(err.Error(), "ABCDE12345, ZYXWV98765") {
+		t.Errorf("two teams: %v, want both named", err)
+	}
+}
+
+// A team read from the project file is what {team} expands to, before any
+// step runs.
+func TestIOSTeamFromPbxproj(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "App.xcodeproj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "App.xcodeproj", "project.pbxproj"), []byte("DEVELOPMENT_TEAM = ABCDE12345;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logf, err := os.Create(filepath.Join(t.TempDir(), "build.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logf.Close()
+	var stderr bytes.Buffer
+	r := &buildRun{
+		cfg: builds.RepoConfig{Version: 1, Name: "example", IOS: &builds.IOSRecipe{
+			Team:     builds.Team{From: "pbxproj", Path: "App.xcodeproj/project.pbxproj"},
+			PreSteps: [][]string{{"sh", "-c", `printf %s "$1" > team.txt`, "sh", "{team}"}},
+			Steps:    [][]string{{"false"}},
+			App:      "App.app",
+		}},
+		configDir: dir, log: logf, stderr: &stderr, work: t.TempDir(), now: time.Now(),
+	}
+	if _, _, err := r.ios(context.Background()); err == nil {
+		t.Fatal("a failing step passed")
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "team.txt"))
+	if err != nil || string(got) != "ABCDE12345" {
+		t.Fatalf("{team} expanded to %q, %v; want ABCDE12345", got, err)
+	}
+	if !strings.Contains(stderr.String(), "team ABCDE12345, from App.xcodeproj/project.pbxproj") {
+		t.Errorf("stderr doesn't say where the team came from:\n%s", stderr.String())
+	}
+	// An unreadable project file stops the build before any step runs.
+	r.cfg.IOS.Team.Path = "Missing.xcodeproj/project.pbxproj"
+	os.Remove(filepath.Join(dir, "team.txt"))
+	if _, _, err := r.ios(context.Background()); err == nil || !strings.Contains(err.Error(), "team:") {
+		t.Fatalf("missing project file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "team.txt")); err == nil {
+		t.Error("a step ran after the team couldn't be read")
+	}
+}
+
 func TestExpand(t *testing.T) {
 	vars := map[string]string{"{configuration}": "Release", "{team}": ""}
 	got, err := expand("CONFIG={configuration}", vars)

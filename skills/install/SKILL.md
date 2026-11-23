@@ -35,7 +35,9 @@ causes:
   don't start a server yourself.
 - **Signing.** A team mismatch, or no profile for the bundle ID. Never add
   `allowProvisioningUpdates` or `-allowProvisioningUpdates` without asking: it
-  registers devices and changes profiles in the developer account.
+  registers devices and changes profiles in the developer account. If `team`
+  reads from the project file and it names no team or several, ask the user
+  which team ID to write into `team`.
 
 ## 2. Report the link
 

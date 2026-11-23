@@ -3,6 +3,7 @@ package builds
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"os"
 	"path/filepath"
@@ -47,7 +48,7 @@ var iosMeta = Meta{Commit: "6dc6277b", Branch: "main", BundleID: "com.example.ap
 func validRepoConfig() RepoConfig {
 	return RepoConfig{
 		Version: 1, Name: "example",
-		IOS: &IOSRecipe{Team: "ABCDE12345",
+		IOS: &IOSRecipe{Team: Team{ID: "ABCDE12345"},
 			Steps:       [][]string{{"./scripts/build.sh", "-configuration", "{configuration}", "CURRENT_PROJECT_VERSION={buildNumber}"}},
 			App:         "{derivedData}/Build/Products/{configuration}-iphoneos/Example.app",
 			BuildNumber: &BuildNumber{From: "pbxproj", Path: "Example.xcodeproj/project.pbxproj"}},
@@ -73,6 +74,51 @@ func TestLoadRepoConfig(t *testing.T) {
 	}
 	if _, err := LoadRepoConfig(p); err == nil || !strings.Contains(err.Error(), "andriod") {
 		t.Fatalf("misspelt field: err = %v, want it named", err)
+	}
+}
+
+func TestTeamJSON(t *testing.T) {
+	p := filepath.Join(t.TempDir(), ConfigFile)
+	load := func(team string) (RepoConfig, error) {
+		t.Helper()
+		body := `{"version":1,"name":"example","ios":{"team":` + team + `,"scheme":"App","project":"App.xcodeproj"}}`
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return LoadRepoConfig(p)
+	}
+	for team, want := range map[string]Team{
+		`"ABCDE12345"`: {ID: "ABCDE12345"},
+		`{"from":"pbxproj","path":"App.xcodeproj/project.pbxproj"}`: {From: "pbxproj", Path: "App.xcodeproj/project.pbxproj"},
+	} {
+		c, err := load(team)
+		if err != nil || c.IOS.Team != want {
+			t.Errorf("team %s: got %+v, %v; want %+v", team, c.IOS.Team, err, want)
+			continue
+		}
+		// It writes back the form it read.
+		b, err := json.Marshal(c.IOS.Team)
+		if err != nil || strings.ReplaceAll(team, " ", "") != string(b) {
+			t.Errorf("team %s marshals to %s, %v", team, b, err)
+		}
+	}
+	for _, team := range []string{
+		`null`, `12`, `["ABCDE12345"]`, `{}`,
+		`{"path":"App.xcodeproj/project.pbxproj"}`,
+		`{"from":"pbxproj"}`,
+		`{"from":"xcconfig","path":"a.xcconfig"}`,
+		`{"from":"pbxproj","path":"App.xcodeproj/project.pbxproj","id":"ABCDE12345"}`,
+	} {
+		if c, err := load(team); err == nil {
+			t.Errorf("team %s: accepted as %+v", team, c.IOS.Team)
+		}
+	}
+	// No team at all is still fine: the project's own signing applies.
+	if err := os.WriteFile(p, []byte(`{"version":1,"name":"example","ios":{"scheme":"App","project":"App.xcodeproj"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := LoadRepoConfig(p); err != nil || c.IOS.Team != (Team{}) {
+		t.Errorf("no team: %+v, %v", c.IOS.Team, err)
 	}
 }
 
@@ -115,7 +161,9 @@ func TestRepoConfigValidate(t *testing.T) {
 		"no version":          func(c *RepoConfig) { c.Version = 0 },
 		"unknown placeholder": func(c *RepoConfig) { c.IOS.Steps[0] = []string{"make", "{home}"} },
 		"steps without app":   func(c *RepoConfig) { c.IOS.App = "" },
-		"bad team":            func(c *RepoConfig) { c.IOS.Team = "abc" },
+		"bad team":            func(c *RepoConfig) { c.IOS.Team = Team{ID: "abc"} },
+		"team from xcconfig":  func(c *RepoConfig) { c.IOS.Team = Team{From: "xcconfig", Path: "a.xcconfig"} },
+		"team with no path":   func(c *RepoConfig) { c.IOS.Team = Team{From: "pbxproj"} },
 		"absolute dir":        func(c *RepoConfig) { c.Android.Dir = "/tmp/android" },
 		"bad server":          func(c *RepoConfig) { c.Server = "127.0.0.1:18470" },
 		"no platform":         func(c *RepoConfig) { c.IOS, c.Android = nil, nil },
