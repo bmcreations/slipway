@@ -39,7 +39,7 @@ Unknown fields are refused, so a typo fails before anything builds.
 | `label` | | A display name, at most 80 characters. |
 | `server` | | The slipway API to upload to. Default: `SLIPWAY_SERVER`, then `http://127.0.0.1:18470`. Plain `http` only to a loopback address; another machine needs `https`. |
 | `ios`, `android` | at least one, or `board` | A recipe per platform. |
-| `board` | | The repository's board channel. See [`board`](#board). A file with only `board` loads, and `slipway build` says there is nothing to build. |
+| `board` | | The repository's board channel. See [`board`](#board). A file with `version`, `name` and `board` but no recipe loads, and `slipway build` says there is nothing to build. |
 
 ## `ios`
 
