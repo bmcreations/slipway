@@ -79,7 +79,21 @@ nothing slipway serves contains it.
 server never runs a command. Review a `.slipway.json` change as you would a
 Makefile change.
 
+`slipway mcp` runs `slipway build` for the directory a client names, so an MCP
+client that can call `build` can run any `.slipway.json` on the Mac, as you.
+That is the reach of an agent that can already run a shell command, but a
+client set to approve every tool will start builds without asking.
+
 The server checks each upload before keeping it: an IPA must be a zip holding
 `Payload/<name>.app/Info.plist` and no AppleDouble (`._`) files, an APK a zip
 with `AndroidManifest.xml` at its root. slipway never unpacks an upload; it
 serves the file as it arrived.
+
+## MCP results
+
+Tool results carry install links, so the links land in the agent's
+transcript, and from there in whatever the client sends to its model's
+provider and keeps in its session history. A link is a bearer secret for one
+build or one project. It still only works from your tailnet, but treat a
+transcript that holds one as you would the link itself, and `rekey` a project
+whose link went somewhere it shouldn't.

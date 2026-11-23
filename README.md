@@ -21,8 +21,12 @@ a `manifest.plist` and serves a folder over HTTPS until someone stops it.
 - **loupe**: when [loupe](https://github.com/bmcreations/loupe) runs on the same
   Mac, slipway registers as a loupe extension, and the Builds page opens from
   loupe's drawer behind loupe's token.
-- **The `/install` skill** lets a Claude Code session build an app and hand
-  back its link, and optionally install it on a device loupe drives.
+- **`slipway mcp`** is an MCP server, so Claude Code, Codex, Grok Build or any
+  other MCP client can start builds, wait on them, and list, pin, rekey or
+  delete builds as tools.
+- **The `/install` skill** lets a Claude Code or Grok Build session build an
+  app and hand back its link, and optionally install it on a device loupe
+  drives.
 
 ## Quick start
 
@@ -78,6 +82,8 @@ phone on the same tailnet.
   feed.
 - [loupe](docs/loupe.md): registering as an extension, and installing on a
   device loupe drives.
+- [MCP server](docs/mcp.md): registering `slipway mcp` with a client, its
+  tools, and builds as jobs.
 - [The `/install` skill](docs/skill.md).
 - [Security](docs/security.md): what an install link grants, and what the
   loopback API trusts.
