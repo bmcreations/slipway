@@ -127,7 +127,7 @@ func TestCommands(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errb); code != 0 {
 		t.Fatalf("help: %d", code)
 	}
-	for _, name := range []string{"serve", "build", "version", "help"} {
+	for _, name := range []string{"serve", "build", "mcp", "version", "help"} {
 		if !strings.Contains(out.String(), "  "+name+" ") {
 			t.Errorf("help does not list %s:\n%s", name, out.String())
 		}

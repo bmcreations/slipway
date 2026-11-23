@@ -858,20 +858,44 @@ func newAPIClient(base *url.URL) *apiClient {
 
 // get sends a GET and decodes a 2xx answer into out, when out is not nil.
 func (c *apiClient) get(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.String()+path, nil)
+	return c.send(ctx, http.MethodGet, path, out)
+}
+
+// send sends a body-less request and decodes a 2xx answer into out, when
+// out is not nil. Every method but GET and HEAD carries
+// server.RequestHeader, which the API wants before it changes anything.
+func (c *apiClient) send(ctx context.Context, method, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, nil)
 	if err != nil {
 		return err
+	}
+	if method != http.MethodGet && method != http.MethodHead {
+		req.Header.Set(server.RequestHeader, "1")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("slipway serve isn't reachable at %s: %w", c.base.Redacted(), err)
+		return &unreachableError{base: c.base.Redacted(), err: err}
 	}
 	defer resp.Body.Close()
 	return decodeAnswer(resp, path, out)
 }
+
+// unreachablePrefix starts the error for a request that never reached
+// slipway serve. slipway mcp looks for it in a build's output.
+const unreachablePrefix = "slipway serve isn't reachable at "
+
+// unreachableError is a request that never reached slipway serve: nothing
+// listens at base, or something else answered below HTTP.
+type unreachableError struct {
+	base string
+	err  error
+}
+
+func (e *unreachableError) Error() string { return unreachablePrefix + e.base + ": " + e.err.Error() }
+func (e *unreachableError) Unwrap() error { return e.err }
 
 func decodeAnswer(resp *http.Response, path string, out any) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
