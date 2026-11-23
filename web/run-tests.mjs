@@ -1,6 +1,7 @@
 // Tests for the Builds page's pure helpers: node web/run-tests.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   humanBytes, relTime, buildTitle, sourceLine, stateClass, platformName,
   groupBuilds, apiPath, writeInit,
@@ -62,4 +63,14 @@ test('writeInit adds the write header to writes only', () => {
   assert.equal(writeInit({ method: 'HEAD' }).headers['X-Slipway-Request'], undefined);
   assert.equal(writeInit({ method: 'post' }).headers['X-Slipway-Request'], '1');
   assert.equal(writeInit({ method: 'DELETE', headers: { A: 'b' } }).headers.A, 'b');
+});
+
+// Build names, versions, branches and status text come from uploads and
+// status writers. Under loupe's proxy this page runs on loupe's origin, so it
+// must only ever create text nodes and set attributes, never parse HTML.
+test('app.js never parses strings as HTML', () => {
+  const src = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+  for (const sink of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'createContextualFragment', 'DOMParser']) {
+    assert.ok(!src.includes(sink), `app.js uses ${sink}`);
+  }
 });
