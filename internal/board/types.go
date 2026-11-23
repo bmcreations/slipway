@@ -17,6 +17,22 @@ type Viewer struct {
 	Name      string `json:"name"`
 	// Board is the board's URL.
 	Board string `json:"board"`
+	// Can is what the viewer may do, by channel pattern: "*" for every
+	// channel. For example {"*": ["read", "post", "label"]}.
+	Can map[string][]string `json:"can,omitempty"`
+}
+
+// May reports whether Can lets the viewer do verb in every channel, or in
+// channel by name.
+func (v Viewer) May(verb, channel string) bool {
+	for _, pattern := range []string{"*", channel} {
+		for _, got := range v.Can[pattern] {
+			if got == verb {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Author is who wrote a message, as the board shows them.

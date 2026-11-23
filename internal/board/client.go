@@ -1,6 +1,8 @@
 // Package board reads a Vercel Board through the vercel CLI, for slipway's
-// board view. It never writes: the client runs four read verbs of `vercel
-// board` and refuses every other, and slipway keeps no store of its own.
+// board view and `slipway board mirror`. Client runs four read verbs of
+// `vercel board` and refuses every other. Writer is the one way to write:
+// it runs only `label`, for the github= label `board mirror -apply` sets on
+// a task it copied to an issue. slipway keeps no store of its own.
 package board
 
 import (
@@ -89,20 +91,25 @@ func (e *CallError) Error() string {
 	return s + e.Msg
 }
 
-// run runs `vercel board <verb> <args> --json --url <board>` without a
-// shell and returns stdout once it reads as an answer: valid JSON, not
-// {"status":"error"}, with each key in want present.
+// run runs a read verb: see call.
 func (c *Client) run(ctx context.Context, verb string, args []string, want ...string) (map[string]json.RawMessage, error) {
 	if !readVerbs[verb] {
 		return nil, fmt.Errorf("vercel board %s: refused, slipway runs only whoami, channels, tasks and read", verb)
 	}
-	if c.Bin == "" || c.URL == "" {
+	return call(ctx, c.Bin, c.URL, c.Timeout, verb, args, want...)
+}
+
+// call runs `vercel board <verb> <args> --json --url <board>` without a
+// shell and returns stdout once it reads as an answer: valid JSON, not
+// {"status":"error"}, with each key in want present. It checks no verb:
+// Client and Writer each refuse what they don't run before calling it.
+func call(ctx context.Context, bin, boardURL string, timeout time.Duration, verb string, args []string, want ...string) (map[string]json.RawMessage, error) {
+	if bin == "" || boardURL == "" {
 		return nil, errors.New("board: no vercel CLI or board URL")
 	}
-	if err := CheckURL(c.URL); err != nil {
+	if err := CheckURL(boardURL); err != nil {
 		return nil, fmt.Errorf("board URL: %w", err)
 	}
-	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
@@ -110,8 +117,8 @@ func (c *Client) run(ctx context.Context, verb string, args []string, want ...st
 	defer cancel()
 
 	argv := append([]string{"board", verb}, args...)
-	argv = append(argv, "--json", "--url", c.URL)
-	cmd := exec.CommandContext(ctx, c.Bin, argv...)
+	argv = append(argv, "--json", "--url", boardURL)
+	cmd := exec.CommandContext(ctx, bin, argv...)
 	// vercel is a node wrapper; a child that keeps the pipe open would hold
 	// Wait past the timeout. Kill the whole group, and stop waiting on the
 	// pipes soon after.
@@ -247,6 +254,62 @@ func (c *Client) Channels(ctx context.Context) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+// ChannelNames lists every channel path on the board as the board gives
+// it, following cursors for up to taskPages pages. complete is false when
+// it stopped at the cap with more to read. Unlike Channels it keeps names
+// the client wouldn't pass on: the mirror holds a task that names any
+// other channel, so it needs them all.
+func (c *Client) ChannelNames(ctx context.Context) (names []string, complete bool, err error) {
+	cursor := ""
+	for page := 0; page < taskPages; page++ {
+		var args []string
+		if cursor != "" {
+			if !cursorPattern.MatchString(cursor) {
+				return nil, false, &CallError{Verb: "channels", Msg: "the board gave a cursor slipway won't pass on"}
+			}
+			args = []string{"--after", cursor}
+		}
+		out, err := c.run(ctx, "channels", args, "channels")
+		if err != nil {
+			return nil, false, err
+		}
+		list, err := decode[[]struct {
+			Path string `json:"path"`
+		}](out, "channels", "channels")
+		if err != nil {
+			return nil, false, err
+		}
+		for _, ch := range list {
+			if ch.Path != "" {
+				names = append(names, ch.Path)
+			}
+		}
+		var next string
+		_ = json.Unmarshal(out["next"], &next)
+		if next == "" || next == cursor || len(list) == 0 {
+			return names, true, nil
+		}
+		cursor = next
+	}
+	return names, false, nil
+}
+
+// ClosedTasks is a channel's latest n tasks that completed or were
+// canceled, latest first: the ones whose GitHub issue the mirror closes.
+func (c *Client) ClosedTasks(ctx context.Context, channel string, n int) ([]Thread, error) {
+	if !ValidChannel(channel) {
+		return nil, fmt.Errorf("channel %q: not a channel path", channel)
+	}
+	if n < 1 || n > 500 {
+		return nil, fmt.Errorf("limit %d: want 1 to 500", n)
+	}
+	out, err := c.run(ctx, "read", []string{channel, "-n", strconv.Itoa(n), "--label", "board.task=completed|canceled"}, "threads")
+	if err != nil {
+		return nil, err
+	}
+	return decode[[]Thread](out, "threads", "read")
 }
 
 // OpenTasks lists every open task on the board, oldest first, following
