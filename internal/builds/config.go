@@ -1,0 +1,317 @@
+// Package builds stores the app builds that `slipway build` uploads, gives
+// each one an install link, and reads .slipway.json, the file in an app's
+// repository that says how the app is built.
+package builds
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// ConfigFile is the name `slipway build` looks for in a repository.
+const ConfigFile = ".slipway.json"
+
+// DefaultKeep is how many builds a project keeps per platform when the
+// server is not told otherwise. Pinned builds are not counted.
+const DefaultKeep = 10
+
+// DefaultMaxUploadBytes bounds one uploaded IPA or APK.
+const DefaultMaxUploadBytes int64 = 2 << 30
+
+// DefaultServer is where `slipway serve` listens for the API unless told
+// otherwise.
+const DefaultServer = "http://127.0.0.1:18470"
+
+// Platforms a build can be for.
+const (
+	IOS     = "ios"
+	Android = "android"
+)
+
+// RepoConfig is .slipway.json. Only `slipway build` reads it, in the
+// caller's shell, with the same trust as a Makefile in the same repository:
+// the server never sees the commands it names.
+type RepoConfig struct {
+	Version int `json:"version"`
+	// Name is the project: a path segment in install links and a directory
+	// in the store.
+	Name  string `json:"name"`
+	Label string `json:"label,omitempty"`
+	// Server is the slipway API to upload to. Empty: SLIPWAY_SERVER, then
+	// DefaultServer.
+	Server  string         `json:"server,omitempty"`
+	IOS     *IOSRecipe     `json:"ios,omitempty"`
+	Android *AndroidRecipe `json:"android,omitempty"`
+}
+
+// IOSRecipe builds a device IPA. With Steps, they run and App names the
+// product. Without, slipway runs xcodebuild itself with Scheme and Project or
+// Workspace.
+type IOSRecipe struct {
+	// Dir is where commands run, relative to the config file. Empty: the
+	// config file's directory.
+	Dir           string       `json:"dir,omitempty"`
+	Scheme        string       `json:"scheme,omitempty"`
+	Team          string       `json:"team,omitempty"`
+	Configuration string       `json:"configuration,omitempty"`
+	Project       string       `json:"project,omitempty"`
+	Workspace     string       `json:"workspace,omitempty"`
+	BuildNumber   *BuildNumber `json:"buildNumber,omitempty"`
+	PreSteps      [][]string   `json:"preSteps,omitempty"`
+	Steps         [][]string   `json:"steps,omitempty"`
+	App           string       `json:"app,omitempty"`
+	// BundleID is "built" (or empty) to take the built app's, or a literal
+	// the build must match.
+	BundleID                 string `json:"bundleId,omitempty"`
+	AllowProvisioningUpdates bool   `json:"allowProvisioningUpdates,omitempty"`
+}
+
+// AndroidRecipe builds an APK: Steps run in Dir and APK is a glob, relative
+// to Dir, that must match exactly one file afterwards.
+type AndroidRecipe struct {
+	Dir      string     `json:"dir,omitempty"`
+	PreSteps [][]string `json:"preSteps,omitempty"`
+	Steps    [][]string `json:"steps"`
+	APK      string     `json:"apk"`
+	BundleID string     `json:"bundleId,omitempty"`
+}
+
+// BuildNumber stamps a fresh build number on each build. From "pbxproj"
+// takes the highest CURRENT_PROJECT_VERSION in Path as {base}.
+type BuildNumber struct {
+	From   string `json:"from"`
+	Path   string `json:"path"`
+	Format string `json:"format,omitempty"`
+}
+
+// DefaultBuildNumberFormat stamps base.MMDD.HHMM, so each build installs
+// over the one before it.
+const DefaultBuildNumberFormat = "{base}.{MMDD}.{HHMM}"
+
+var (
+	projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	teamID      = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+	placeholder = regexp.MustCompile(`\{[^}]*\}`)
+	configName  = regexp.MustCompile(`^[A-Za-z0-9 _-]{1,40}$`)
+	buildFormat = regexp.MustCompile(`^[0-9.{}A-Za-z]+$`)
+)
+
+// ValidProjectName reports whether name can be a project: it is a path
+// segment in links and a directory name in the store.
+func ValidProjectName(name string) bool { return projectName.MatchString(name) }
+
+// LoadRepoConfig reads and checks a .slipway.json. Unknown fields are
+// refused, so a typo fails instead of building the wrong thing.
+func LoadRepoConfig(path string) (RepoConfig, error) {
+	var c RepoConfig
+	fh, err := os.Open(path)
+	if err != nil {
+		return c, err
+	}
+	defer fh.Close()
+	dec := json.NewDecoder(io.LimitReader(fh, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return RepoConfig{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := c.Validate(); err != nil {
+		return RepoConfig{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// FindRepoConfig walks up from dir to the first directory holding
+// ConfigFile, stopping at a repository root (a directory holding .git).
+func FindRepoConfig(dir string) (string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	for {
+		p := filepath.Join(dir, ConfigFile)
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", fmt.Errorf("no %s here or above it, up to the repository root", ConfigFile)
+}
+
+// Platforms lists the platforms the config has a recipe for.
+func (c RepoConfig) Platforms() []string {
+	var out []string
+	if c.IOS != nil {
+		out = append(out, IOS)
+	}
+	if c.Android != nil {
+		out = append(out, Android)
+	}
+	return out
+}
+
+// Validate checks the config without running anything.
+func (c RepoConfig) Validate() error {
+	if c.Version != 1 {
+		return fmt.Errorf("version %d: only 1 is understood", c.Version)
+	}
+	if !ValidProjectName(c.Name) {
+		return fmt.Errorf("name %q: want lowercase letters, digits and dashes, at most 40", c.Name)
+	}
+	if len(c.Label) > 80 {
+		return errors.New("label is over 80 characters")
+	}
+	if c.Server != "" && !strings.HasPrefix(c.Server, "http://") && !strings.HasPrefix(c.Server, "https://") {
+		return fmt.Errorf("server %q: want an http or https URL", c.Server)
+	}
+	if c.IOS == nil && c.Android == nil {
+		return errors.New("has neither ios nor android")
+	}
+	if c.IOS != nil {
+		if err := c.IOS.validate(); err != nil {
+			return fmt.Errorf("ios: %w", err)
+		}
+	}
+	if c.Android != nil {
+		if err := c.Android.validate(); err != nil {
+			return fmt.Errorf("android: %w", err)
+		}
+	}
+	return nil
+}
+
+// iosPlaceholders are what an iOS step or app path may name.
+var iosPlaceholders = map[string]bool{
+	"{configuration}": true, "{derivedData}": true, "{buildNumber}": true, "{scheme}": true, "{team}": true,
+}
+
+func checkDir(dir string) error {
+	if dir != "" && filepath.IsAbs(dir) {
+		return fmt.Errorf("dir %q: want a path relative to %s", dir, ConfigFile)
+	}
+	return nil
+}
+
+func (r *IOSRecipe) validate() error {
+	if err := checkDir(r.Dir); err != nil {
+		return err
+	}
+	if r.Team != "" && !teamID.MatchString(r.Team) {
+		return fmt.Errorf("team %q: want a 10-character team ID", r.Team)
+	}
+	if r.Configuration != "" && !configName.MatchString(r.Configuration) {
+		return fmt.Errorf("configuration %q: want letters, digits, spaces, dashes or underscores", r.Configuration)
+	}
+	if err := checkSteps("preSteps", r.PreSteps, iosPlaceholders); err != nil {
+		return err
+	}
+	if err := checkSteps("steps", r.Steps, iosPlaceholders); err != nil {
+		return err
+	}
+	if len(r.Steps) > 0 {
+		if r.App == "" {
+			return errors.New("app is required with steps: the path of the built .app")
+		}
+	} else {
+		if r.Scheme == "" {
+			return errors.New("scheme is required without steps")
+		}
+		if (r.Project == "") == (r.Workspace == "") {
+			return errors.New("without steps, set exactly one of project and workspace")
+		}
+		if r.App != "" {
+			return errors.New("app is only read with steps; without them slipway asks xcodebuild where the product is")
+		}
+	}
+	if r.App != "" {
+		if err := checkPlaceholders("app", r.App, iosPlaceholders); err != nil {
+			return err
+		}
+	}
+	if bn := r.BuildNumber; bn != nil {
+		if bn.From != "pbxproj" {
+			return fmt.Errorf("buildNumber.from %q: only pbxproj is understood", bn.From)
+		}
+		if bn.Path == "" {
+			return errors.New("buildNumber.path is required")
+		}
+		f := bn.Format
+		if f == "" {
+			f = DefaultBuildNumberFormat
+		}
+		if err := checkPlaceholders("buildNumber.format", f, map[string]bool{"{base}": true, "{MMDD}": true, "{HHMM}": true}); err != nil {
+			return err
+		}
+		if !buildFormat.MatchString(f) {
+			return fmt.Errorf("buildNumber.format %q: a build number is digits and dots", f)
+		}
+	}
+	return nil
+}
+
+func (r *AndroidRecipe) validate() error {
+	if err := checkDir(r.Dir); err != nil {
+		return err
+	}
+	if len(r.Steps) == 0 {
+		return errors.New("steps is required")
+	}
+	if err := checkSteps("preSteps", r.PreSteps, nil); err != nil {
+		return err
+	}
+	if err := checkSteps("steps", r.Steps, nil); err != nil {
+		return err
+	}
+	if r.APK == "" {
+		return errors.New("apk is required: a glob for the built APK")
+	}
+	if _, err := filepath.Match(r.APK, ""); err != nil {
+		return fmt.Errorf("apk %q: %w", r.APK, err)
+	}
+	return nil
+}
+
+func checkSteps(field string, steps [][]string, allowed map[string]bool) error {
+	for i, argv := range steps {
+		if len(argv) == 0 || argv[0] == "" {
+			return fmt.Errorf("%s[%d]: empty command", field, i)
+		}
+		for _, a := range argv {
+			if err := checkPlaceholders(fmt.Sprintf("%s[%d]", field, i), a, allowed); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkPlaceholders(field, s string, allowed map[string]bool) error {
+	for _, ph := range placeholder.FindAllString(s, -1) {
+		if !allowed[ph] {
+			return fmt.Errorf("%s: unknown placeholder %s", field, ph)
+		}
+	}
+	return nil
+}
+
+// ExpandHome turns a leading ~/ into the user's home directory.
+func ExpandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, strings.TrimPrefix(p, "~"))
+		}
+	}
+	return p
+}

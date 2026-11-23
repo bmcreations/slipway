@@ -1,0 +1,359 @@
+package builds
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/xml"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// zipOf builds a zip holding the named (empty) files.
+func zipOf(t *testing.T, names ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, n := range names {
+		w, err := zw.Create(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("x"))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func commit(t *testing.T, s *Store, project, platform string, body []byte, meta Meta, keep int, now time.Time) (Build, []string, error) {
+	t.Helper()
+	u, err := s.NewUpload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Abort()
+	if err := u.WriteApp(bytes.NewReader(body)); err != nil {
+		return Build{}, nil, err
+	}
+	return s.Commit(u, project, platform, meta, keep, now)
+}
+
+var iosMeta = Meta{Commit: "6dc6277b", Branch: "main", BundleID: "com.example.app", Version: "1.4", BuildNumber: "272.1122.2158"}
+
+func validRepoConfig() RepoConfig {
+	return RepoConfig{
+		Version: 1, Name: "example",
+		IOS: &IOSRecipe{Team: "ABCDE12345",
+			Steps:       [][]string{{"./scripts/build.sh", "-configuration", "{configuration}", "CURRENT_PROJECT_VERSION={buildNumber}"}},
+			App:         "{derivedData}/Build/Products/{configuration}-iphoneos/Example.app",
+			BuildNumber: &BuildNumber{From: "pbxproj", Path: "Example.xcodeproj/project.pbxproj"}},
+		Android: &AndroidRecipe{Dir: "android", Steps: [][]string{{"./gradlew", "assembleDebug"}}, APK: "app/build/outputs/apk/debug/*.apk"},
+	}
+}
+
+func TestLoadRepoConfig(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, ConfigFile)
+	if err := os.WriteFile(p, []byte(`{"version":1,"name":"example","android":{"steps":[["./gradlew","assembleDebug"]],"apk":"*.apk"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadRepoConfig(p)
+	if err != nil {
+		t.Fatalf("a 0644 config in a checkout must load: %v", err)
+	}
+	if got := c.Platforms(); len(got) != 1 || got[0] != Android {
+		t.Fatalf("platforms %v", got)
+	}
+	if err := os.WriteFile(p, []byte(`{"version":1,"name":"example","andriod":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadRepoConfig(p); err == nil || !strings.Contains(err.Error(), "andriod") {
+		t.Fatalf("misspelt field: err = %v, want it named", err)
+	}
+}
+
+func TestFindRepoConfig(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deep := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FindRepoConfig(deep); err == nil {
+		t.Fatal("found a config that isn't there")
+	}
+	want := filepath.Join(root, ConfigFile)
+	if err := os.WriteFile(want, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := FindRepoConfig(deep)
+	if err != nil || got != want {
+		t.Fatalf("FindRepoConfig = %q, %v; want %q", got, err, want)
+	}
+	// It stops at the repository root and does not read a parent's config.
+	inner := filepath.Join(root, "sub")
+	if err := os.MkdirAll(filepath.Join(inner, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FindRepoConfig(inner); err == nil {
+		t.Fatal("walked past a repository root")
+	}
+}
+
+func TestRepoConfigValidate(t *testing.T) {
+	if err := validRepoConfig().Validate(); err != nil {
+		t.Fatalf("valid config refused: %v", err)
+	}
+	cases := map[string]func(c *RepoConfig){
+		"bad name":            func(c *RepoConfig) { c.Name = "Example App" },
+		"no version":          func(c *RepoConfig) { c.Version = 0 },
+		"unknown placeholder": func(c *RepoConfig) { c.IOS.Steps[0] = []string{"make", "{home}"} },
+		"steps without app":   func(c *RepoConfig) { c.IOS.App = "" },
+		"bad team":            func(c *RepoConfig) { c.IOS.Team = "abc" },
+		"absolute dir":        func(c *RepoConfig) { c.Android.Dir = "/tmp/android" },
+		"bad server":          func(c *RepoConfig) { c.Server = "127.0.0.1:18470" },
+		"no platform":         func(c *RepoConfig) { c.IOS, c.Android = nil, nil },
+		"android no apk":      func(c *RepoConfig) { c.Android.APK = "" },
+		"scheme without project": func(c *RepoConfig) {
+			c.IOS.Steps = nil
+			c.IOS.App = ""
+			c.IOS.Scheme = "X"
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := validRepoConfig()
+			mutate(&c)
+			if err := c.Validate(); err == nil {
+				t.Fatalf("%s: accepted", name)
+			}
+		})
+	}
+}
+
+func TestKeyShape(t *testing.T) {
+	a, b := NewKey(), NewKey()
+	if !ValidKey(a) || !ValidKey(b) || a == b {
+		t.Fatalf("keys %q %q", a, b)
+	}
+	if ValidKey(strings.ToUpper(a)) || ValidKey(a[:25]) || ValidKey("../../etc/passwd") {
+		t.Fatal("ValidKey accepted a malformed key")
+	}
+	if r := Redact(a); strings.Contains(r, a[4:]) {
+		t.Fatalf("Redact(%q) = %q keeps the key", a, r)
+	}
+}
+
+func TestProjectKeysPersistAndRekey(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "build-keys.json")
+	pk, err := NewProjectKeys(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1, err := pk.Key("example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("keys file mode: %v %v", fi.Mode(), err)
+	}
+	again, _ := NewProjectKeys(p)
+	if k, _ := again.Key("example"); k != k1 {
+		t.Fatalf("reloaded key %q, want %q", k, k1)
+	}
+	k2, err := again.Rekey("example")
+	if err != nil || k2 == k1 {
+		t.Fatalf("rekey: %q %v", k2, err)
+	}
+	if _, ok := again.Lookup(k1); ok {
+		t.Fatal("old key still found after rekey")
+	}
+	if name, ok := again.Lookup(k2); !ok || name != "example" {
+		t.Fatalf("Lookup(new) = %q %v", name, ok)
+	}
+}
+
+func TestStoreCommitPruneReload(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipa := zipOf(t, "Payload/", "Payload/Example.app/Info.plist", "Payload/Example.app/Example")
+	t0 := time.Date(2026, 11, 22, 21, 58, 12, 0, time.UTC)
+	var ids []string
+	for i := 0; i < 4; i++ {
+		b, _, err := commit(t, s, "example", IOS, ipa, iosMeta, 3, t0.Add(time.Duration(i)*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, b.ID)
+		if i == 0 {
+			if b.ID != "20261122-215812-ios-6dc6277" {
+				t.Fatalf("id %q", b.ID)
+			}
+			if _, err := s.SetPinned(b.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got := s.List("example", IOS)
+	if len(got) != 4 {
+		t.Fatalf("pinned build pruned, or too few kept: %d builds", len(got))
+	}
+	// One more: keep 3 unpinned, so the oldest unpinned goes.
+	b5, pruned, err := commit(t, s, "example", IOS, ipa, iosMeta, 3, t0.Add(10*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pruned) != 1 || pruned[0] != ids[1] {
+		t.Fatalf("pruned %v, want [%s]", pruned, ids[1])
+	}
+	if _, err := os.Stat(filepath.Join(dir, ids[1])); !os.IsNotExist(err) {
+		t.Fatalf("pruned build's directory still there: %v", err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, b5.ID, "meta.json"))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("meta.json holds the key and must be 0600: %v %v", fi.Mode(), err)
+	}
+	if b, ok := s.ByKey(b5.Key); !ok || b.ID != b5.ID {
+		t.Fatal("ByKey did not find the new build")
+	}
+	re, err := s.Rekey(b5.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.ByKey(b5.Key); ok {
+		t.Fatal("old key still opens the build after rekey")
+	}
+
+	// A fresh store sees the same builds, the new key and the pin.
+	s2, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s2.List("", "")); n != 4 {
+		t.Fatalf("reloaded %d builds, want 4", n)
+	}
+	if b, ok := s2.ByKey(re.Key); !ok || b.ID != b5.ID {
+		t.Fatal("reloaded store lost the rekeyed key")
+	}
+	if b, _ := s2.Get(ids[0]); !b.Pinned {
+		t.Fatal("reloaded store lost the pin")
+	}
+}
+
+func TestStoreRefusesBadArchives(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	cases := map[string]struct {
+		platform string
+		body     []byte
+		want     string
+	}{
+		// What ota.sh's ditto made without --keepParent: no Payload/.
+		"ipa without Payload":  {IOS, zipOf(t, "Example.app/Info.plist"), "Payload"},
+		"appledouble":          {IOS, zipOf(t, "Payload/X.app/Info.plist", "Payload/X.app/._Info.plist"), "AppleDouble"},
+		"apk without manifest": {Android, zipOf(t, "classes.dex"), "AndroidManifest"},
+		"not a zip":            {IOS, []byte("<html>nope</html>"), "not a zip"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := commit(t, s, "p", c.platform, c.body, iosMeta, 10, now)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want it to mention %q", err, c.want)
+			}
+		})
+	}
+	if n := len(s.List("", "")); n != 0 {
+		t.Fatalf("%d builds stored from bad uploads", n)
+	}
+	entries, _ := os.ReadDir(s.Dir())
+	if len(entries) != 0 {
+		t.Fatalf("aborted uploads left %d entries", len(entries))
+	}
+}
+
+func TestMetaValidate(t *testing.T) {
+	if err := (Meta{}).Validate(IOS); err == nil {
+		t.Fatal("iOS build without a bundle id accepted")
+	}
+	if err := (Meta{}).Validate(Android); err != nil {
+		t.Fatalf("Android build without a package refused: %v", err)
+	}
+	if err := (Meta{BundleID: "a.b", Commit: "NOTHEX"}).Validate(IOS); err == nil {
+		t.Fatal("non-hex commit accepted")
+	}
+	if err := (Meta{BundleID: "a.b", Branch: "x\ny"}).Validate(IOS); err == nil {
+		t.Fatal("branch with a newline accepted")
+	}
+}
+
+func TestManifestEscapes(t *testing.T) {
+	m := Manifest("https://h:18456/i/k/app.ipa?a=1&b=2", "com.x", "1.0", `<Evil & "Co">`)
+	var v any
+	if err := xml.Unmarshal(m, &v); err != nil && !strings.Contains(err.Error(), "EOF") {
+		t.Fatalf("manifest is not XML: %v", err)
+	}
+	if !bytes.Contains(m, []byte("&amp;b=2")) || !bytes.Contains(m, []byte("&lt;Evil &amp;")) {
+		t.Fatalf("manifest did not escape:\n%s", m)
+	}
+}
+
+func TestStatusParseAndRead(t *testing.T) {
+	good := `{"version":1,"items":[{"id":"pr-97","kind":"pr","state":"running","title":"fix(ota)","url":"https://github.com/x/y/pull/97"}]}`
+	if _, err := ParseStatus([]byte(good), "ci"); err != nil {
+		t.Fatalf("good status refused: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"js url":        `{"version":1,"items":[{"id":"a","title":"t","url":"javascript:alert(1)"}]}`,
+		"no title":      `{"version":1,"items":[{"id":"a"}]}`,
+		"dup id":        `{"version":1,"items":[{"id":"a","title":"t"},{"id":"a","title":"u"}]}`,
+		"wrong source":  `{"version":1,"source":"other","items":[]}`,
+		"unknown field": `{"version":1,"items":[],"extra":1}`,
+		"version 2":     `{"version":2,"items":[]}`,
+	} {
+		if _, err := ParseStatus([]byte(raw), "ci"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "status")
+	single := filepath.Join(root, "status.json")
+	if err := os.WriteFile(single, []byte(`{"version":1,"items":[{"id":"n","title":"note"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := ParseStatus([]byte(good), "ci")
+	if err := WriteStatus(dir, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "broken.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files, errs := ReadStatus(dir, single)
+	if len(files) != 2 || files[0].Source != "ci" || files[1].Source != DefaultStatusSource {
+		t.Fatalf("files %+v", files)
+	}
+	if len(errs) != 1 || errs[0].Source != "broken" {
+		t.Fatalf("errs %+v", errs)
+	}
+	if err := WriteStatus(dir, StatusFile{Version: 1, Source: "../x"}); err == nil {
+		t.Fatal("WriteStatus accepted a path in the source")
+	}
+	if err := DeleteStatus(dir, "ci"); err != nil {
+		t.Fatal(err)
+	}
+	if files, _ := ReadStatus(dir, ""); len(files) != 0 {
+		t.Fatalf("after delete: %+v", files)
+	}
+}
