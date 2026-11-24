@@ -62,7 +62,7 @@ then.
 | `dir` | | Where commands run, relative to `.slipway.json`. Default: its directory. |
 | `scheme` | without `steps` | |
 | `project`, `workspace` | one, without `steps` | Relative to `dir`. |
-| `team` | | A 10-character team ID. Passed as `DEVELOPMENT_TEAM`, and the built app's signing team must match it. |
+| `team` | | A 10-character team ID, or read from the project file. See below. Passed as `DEVELOPMENT_TEAM`, and the built app's signing team must match it. |
 | `configuration` | | Default `Debug`. `slipway build -configuration Release` overrides it for one build. |
 | `buildNumber` | | Stamps a fresh build number on each build. See below. |
 | `preSteps` | | Commands to run before the build, e.g. to generate a project. |
@@ -79,7 +79,8 @@ replaced in `preSteps`, `steps` and `app`:
 | `{configuration}` | The configuration for this build. |
 | `{derivedData}` | `~/Library/Caches/slipway/derived/<name>/ios`. Kept between builds so they are incremental. |
 | `{buildNumber}` | The stamped build number. |
-| `{scheme}`, `{team}` | The fields of the same name. |
+| `{scheme}` | The field of the same name. |
+| `{team}` | The team ID, as written in `team` or read from the project file. |
 
 A placeholder with no value, such as `{buildNumber}` without `buildNumber` or
 `{team}` without `team`, stops the build rather than expanding to nothing.
@@ -88,7 +89,7 @@ A recipe that wraps a build script:
 
 ```json
 "ios": {
-  "team": "ABCDE12345",
+  "team": { "from": "pbxproj", "path": "Example.xcodeproj/project.pbxproj" },
   "buildNumber": { "from": "pbxproj", "path": "Example.xcodeproj/project.pbxproj" },
   "steps": [[
     "./Scripts/build.sh", "-destination", "generic/platform=iOS",
@@ -98,6 +99,24 @@ A recipe that wraps a build script:
   "app": "{derivedData}/Build/Products/{configuration}-iphoneos/Example.app"
 }
 ```
+
+### `team`
+
+Either a team ID, `"team": "ABCDE12345"`, or an object that reads the team
+from the project file when each build starts, so the config doesn't repeat it:
+
+```json
+"team": { "from": "pbxproj", "path": "Example.xcodeproj/project.pbxproj" }
+```
+
+| Field | | |
+| --- | --- | --- |
+| `from` | required | `pbxproj`: the one team the project's `DEVELOPMENT_TEAM` settings name. |
+| `path` | required | Relative to `dir`. |
+
+Empty settings and references such as `$(TEAM_ID)` are skipped. If the
+project file names no team, or more than one, the build stops and says which
+it found; write the team ID into `team` then.
 
 ### `buildNumber`
 

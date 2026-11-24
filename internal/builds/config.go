@@ -4,6 +4,7 @@
 package builds
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +63,7 @@ type IOSRecipe struct {
 	// config file's directory.
 	Dir           string       `json:"dir,omitempty"`
 	Scheme        string       `json:"scheme,omitempty"`
-	Team          string       `json:"team,omitempty"`
+	Team          Team         `json:"team,omitzero"`
 	Configuration string       `json:"configuration,omitempty"`
 	Project       string       `json:"project,omitempty"`
 	Workspace     string       `json:"workspace,omitempty"`
@@ -85,6 +86,72 @@ type AndroidRecipe struct {
 	APK      string     `json:"apk"`
 	BundleID string     `json:"bundleId,omitempty"`
 }
+
+// Team is the team the app is signed by. In JSON it is either a team ID
+// ("ABCDE12345"), or {"from": "pbxproj", "path": ...} to take the one
+// DEVELOPMENT_TEAM that project file names, read when a build starts.
+type Team struct {
+	ID   string
+	From string
+	Path string
+}
+
+// UnmarshalJSON takes a team ID string or the from/path object. Unknown
+// fields in the object are refused, as they are in the rest of the file.
+func (t *Team) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) > 0 && b[0] == '"' {
+		*t = Team{}
+		return json.Unmarshal(b, &t.ID)
+	}
+	if len(b) == 0 || b[0] != '{' {
+		return errors.New(`team: want a team ID, or {"from": "pbxproj", "path": ...}`)
+	}
+	var o struct {
+		From string `json:"from"`
+		Path string `json:"path"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&o); err != nil {
+		return fmt.Errorf("team: %w", err)
+	}
+	if o.From == "" {
+		return errors.New("team.from is required")
+	}
+	*t = Team{From: o.From, Path: o.Path}
+	return nil
+}
+
+// MarshalJSON writes the form UnmarshalJSON reads.
+func (t Team) MarshalJSON() ([]byte, error) {
+	if t.From == "" {
+		return json.Marshal(t.ID)
+	}
+	return json.Marshal(struct {
+		From string `json:"from"`
+		Path string `json:"path"`
+	}{t.From, t.Path})
+}
+
+func (t Team) validate() error {
+	if t.From == "" {
+		if t.ID != "" && !ValidTeamID(t.ID) {
+			return fmt.Errorf("team %q: want a 10-character team ID", t.ID)
+		}
+		return nil
+	}
+	if t.From != "pbxproj" {
+		return fmt.Errorf("team.from %q: only pbxproj is understood", t.From)
+	}
+	if t.Path == "" {
+		return errors.New("team.path is required")
+	}
+	return nil
+}
+
+// ValidTeamID reports whether id has the shape of an Apple team ID.
+func ValidTeamID(id string) bool { return teamID.MatchString(id) }
 
 // BuildNumber stamps a fresh build number on each build. From "pbxproj"
 // takes the highest CURRENT_PROJECT_VERSION in Path as {base}.
@@ -212,8 +279,8 @@ func (r *IOSRecipe) validate() error {
 	if err := checkDir(r.Dir); err != nil {
 		return err
 	}
-	if r.Team != "" && !teamID.MatchString(r.Team) {
-		return fmt.Errorf("team %q: want a 10-character team ID", r.Team)
+	if err := r.Team.validate(); err != nil {
+		return err
 	}
 	if r.Configuration != "" && !configName.MatchString(r.Configuration) {
 		return fmt.Errorf("configuration %q: want letters, digits, spaces, dashes or underscores", r.Configuration)

@@ -20,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -485,6 +486,34 @@ func stampBuildNumber(pbx []byte, format string, now time.Time) (string, error) 
 	).Replace(format), nil
 }
 
+// pbxTeam matches a DEVELOPMENT_TEAM setting, plain or with an SDK
+// condition ("DEVELOPMENT_TEAM[sdk=iphoneos*]"), quoted or not.
+var pbxTeam = regexp.MustCompile(`"?DEVELOPMENT_TEAM(?:\[[^\]]*\])?"? = "?([^";]*)"?;`)
+
+// pbxprojTeam is the one team a project file signs with. Empty values and
+// build-setting references like $(TEAM) are skipped. No team, or more than
+// one, is an error: the config then has to name the team itself.
+func pbxprojTeam(pbx []byte) (string, error) {
+	var ids []string
+	for _, m := range pbxTeam.FindAllSubmatch(pbx, -1) {
+		v := strings.TrimSpace(string(m[1]))
+		if v == "" || strings.HasPrefix(v, "$") || slices.Contains(ids, v) {
+			continue
+		}
+		ids = append(ids, v)
+	}
+	switch len(ids) {
+	case 0:
+		return "", errors.New("no DEVELOPMENT_TEAM in the project file; set team to the team ID")
+	case 1:
+		if !builds.ValidTeamID(ids[0]) {
+			return "", fmt.Errorf("DEVELOPMENT_TEAM %q is not a 10-character team ID", ids[0])
+		}
+		return ids[0], nil
+	}
+	return "", fmt.Errorf("the project file names %d teams (%s); set team to the one to sign with", len(ids), strings.Join(ids, ", "))
+}
+
 // versionNewer compares dotted numbers numerically: 272 beats 99.
 func versionNewer(a, b string) bool {
 	as, bs := strings.Split(a, "."), strings.Split(b, ".")
@@ -546,9 +575,21 @@ func (r *buildRun) ios(ctx context.Context) (string, builds.Meta, error) {
 			return "", builds.Meta{}, fmt.Errorf("buildNumber: %s: %w", bn.Path, err)
 		}
 	}
+	team, teamSource := rec.Team.ID, builds.ConfigFile
+	if rec.Team.From != "" {
+		pbx, err := os.ReadFile(repoPath(dir, rec.Team.Path))
+		if err != nil {
+			return "", builds.Meta{}, fmt.Errorf("team: %w", err)
+		}
+		if team, err = pbxprojTeam(pbx); err != nil {
+			return "", builds.Meta{}, fmt.Errorf("team: %s: %w", rec.Team.Path, err)
+		}
+		teamSource = rec.Team.Path
+		fmt.Fprintf(r.stderr, "==> team %s, from %s\n", team, teamSource)
+	}
 	vars := map[string]string{
 		"{configuration}": conf, "{derivedData}": derived, "{buildNumber}": number,
-		"{scheme}": rec.Scheme, "{team}": rec.Team,
+		"{scheme}": rec.Scheme, "{team}": team,
 	}
 	if err := r.steps(ctx, dir, rec.PreSteps, vars); err != nil {
 		return "", builds.Meta{}, err
@@ -566,8 +607,8 @@ func (r *buildRun) ios(ctx context.Context) (string, builds.Meta, error) {
 	} else {
 		args := xcodeArgs(rec, dir, conf, derived)
 		argv := append([]string{"xcodebuild", "build"}, args...)
-		if rec.Team != "" {
-			argv = append(argv, "DEVELOPMENT_TEAM="+rec.Team)
+		if team != "" {
+			argv = append(argv, "DEVELOPMENT_TEAM="+team)
 		}
 		if number != "" {
 			argv = append(argv, "CURRENT_PROJECT_VERSION="+number)
@@ -589,8 +630,8 @@ func (r *buildRun) ios(ctx context.Context) (string, builds.Meta, error) {
 		return "", builds.Meta{}, err
 	}
 	meta.Configuration = conf
-	if rec.Team != "" && meta.Signing.Team != rec.Team {
-		return "", builds.Meta{}, fmt.Errorf("%s is signed by team %s, not %s as %s says", filepath.Base(app), meta.Signing.Team, rec.Team, builds.ConfigFile)
+	if team != "" && meta.Signing.Team != team {
+		return "", builds.Meta{}, fmt.Errorf("%s is signed by team %s, not %s as %s says", filepath.Base(app), meta.Signing.Team, team, teamSource)
 	}
 	if err := checkBundleID(rec.BundleID, meta.BundleID); err != nil {
 		return "", builds.Meta{}, err
