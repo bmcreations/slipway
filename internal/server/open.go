@@ -21,16 +21,18 @@ import (
 // newest builds, and nothing else. Every other path is a 404.
 
 // openPath reports whether p is a path the open handler looks up: clean,
-// under /i/, and short. Anything else is a 404 that never reaches a key.
+// under /i/ or /b/ (the board link, board.go), and short. Anything else is
+// a 404 that never reaches a key.
 func openPath(p string) bool {
-	if !strings.HasPrefix(p, "/i/") || len(p) > 128 {
+	under := func(p string) bool { return strings.HasPrefix(p, "/i/") || strings.HasPrefix(p, "/b/") }
+	if !under(p) || len(p) > 128 {
 		return false
 	}
 	c := path.Clean(p)
 	if strings.HasSuffix(p, "/") && c != "/" {
 		c += "/"
 	}
-	return c == p && strings.HasPrefix(c, "/i/")
+	return c == p && under(c)
 }
 
 const (
@@ -106,8 +108,9 @@ func setOpenHeaders(w http.ResponseWriter) {
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'")
 }
 
-// OpenHandler serves the install links, for the TLS listener. It answers
-// GET and HEAD under /i/ and nothing else: no page, no API, no redirect.
+// OpenHandler serves the install links and the board link, for the TLS
+// listener. It answers GET and HEAD under /i/ and /b/ and nothing else: no
+// API, no redirect.
 // It takes no ServeMux, since a mux answers an unclean path with a
 // redirect rather than a 404.
 func (s *Server) OpenHandler() http.Handler {
@@ -126,6 +129,10 @@ func (s *Server) serveOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	addr := remoteHost(r)
+	if strings.HasPrefix(r.URL.Path, "/b/") {
+		s.serveBoardOpen(w, r, addr)
+		return
+	}
 	rest := strings.TrimPrefix(r.URL.Path, "/i/")
 	key, file, _ := strings.Cut(rest, "/")
 	// Only a file name slipway serves reaches the log as given: whatever

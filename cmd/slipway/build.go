@@ -320,6 +320,9 @@ func isTerminal(f *os.File) bool {
 
 func pickPlatform(cfg builds.RepoConfig, cfgPath, want string) (string, error) {
 	have := cfg.Platforms()
+	if len(have) == 0 {
+		return "", fmt.Errorf("%s has no ios or android recipe: nothing to build", cfgPath)
+	}
 	if want == "" {
 		if len(have) == 1 {
 			return have[0], nil

@@ -21,9 +21,18 @@ a `manifest.plist` and serves a folder over HTTPS until someone stops it.
 - **loupe**: when [loupe](https://github.com/bmcreations/loupe) runs on the same
   Mac, slipway registers as a loupe extension, and the Builds page opens from
   loupe's drawer behind loupe's token.
+- **The board view**: with `-board-url`, `slipway serve` shows a Vercel Board
+  at `/board/`, and as a read-only link a phone on the tailnet opens: what
+  needs you, milestones, and tasks grouped by state, channel or kind. It reads
+  through the `vercel` CLI and never writes to the board.
+- **The board mirror**: `slipway board mirror` copies an app's board channel
+  to its GitHub issues, when the app's `.slipway.json` asks for it. It prints
+  what it would open and close first, holds back tasks that name tailnet
+  hosts or other channels, and `-apply` acts only on a plan you made, labelling
+  each task it copied so it isn't opened twice.
 - **`slipway mcp`** is an MCP server, so Claude Code, Codex, Grok Build or any
-  other MCP client can start builds, wait on them, and list, pin, rekey or
-  delete builds as tools.
+  other MCP client can start builds, wait on them, list, pin, rekey or delete
+  builds, and get the board link, as tools.
 - **The `/install` skill** lets a Claude Code or Grok Build session build an
   app and hand back its link, and optionally install it on a device loupe
   drives.
@@ -82,11 +91,13 @@ phone on the same tailnet.
   feed.
 - [loupe](docs/loupe.md): registering as an extension, and installing on a
   device loupe drives.
+- [Board view](docs/board.md): what it shows, the phone link, and which
+  `vercel board` commands it runs.
 - [MCP server](docs/mcp.md): registering `slipway mcp` with a client, its
   tools, and builds as jobs.
 - [The `/install` skill](docs/skill.md).
-- [Security](docs/security.md): what an install link grants, and what the
-  loopback API trusts.
+- [Security](docs/security.md): what an install link and the board link
+  grant, and what the loopback API trusts.
 
 ## License
 

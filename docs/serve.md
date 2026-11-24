@@ -4,8 +4,8 @@
 
 | Listener | Default | Serves | Who reaches it |
 | --- | --- | --- | --- |
-| API | `http://127.0.0.1:18470` | the Builds page, `/api/...` | processes on this Mac, and loupe's proxy |
-| Install links | the address of `-public-url` | `/i/...` only | phones on the tailnet |
+| API | `http://127.0.0.1:18470` | the Builds page, the board view at `/board/`, `/api/...` | processes on this Mac, and loupe's proxy |
+| Install links | the address of `-public-url` | `/i/...` only, and `/b/...` with `-board-url` | phones on the tailnet |
 
 The API listener has no token. It refuses any address that isn't loopback, and
 it refuses requests a browser page could forge (see
@@ -21,11 +21,14 @@ install without signing in to anything.
 | `-public-url` | required | The HTTPS origin install links are built on, e.g. `https://mac.example.ts.net:18471`. Every link and QR code uses it; slipway never builds a link from a request's `Host`. |
 | `-public-addr` | the host of `-public-url`, resolved, with its port | Where the install listener binds. Resolving the tailnet name binds the tailnet address only, not every interface. |
 | `-cert`, `-key` | required | The certificate and key for `-public-url`'s host. Read in place at startup; never copied. |
-| `-data` | `~/Library/Application Support/slipway` | Holds `builds/`, `keys.json` and `status/`. Created 0700. |
+| `-data` | `~/Library/Application Support/slipway` | Holds `builds/`, `keys.json`, `status/` and, once the board link is asked for, `board.key`. Created 0700. |
 | `-keep` | `10` | Builds kept per project and platform. Pinned builds aren't counted. |
 | `-max-upload` | 2 GiB | Largest IPA or APK an upload may carry. |
 | `-loupe` | `https://localhost:18456` | The loupe to register with. `""` turns registration off. |
 | `-loupe-token-file` | `~/Library/Caches/loupe/token` | loupe's shared token. `LOUPE_TOKEN` is used instead unless this flag is set. |
+| `-board-url` | off | The Vercel Board to show at `/board/` and through the `/b/` link. See [board.md](board.md). |
+| `-vercel` | `vercel` | The CLI the board view reads through. `serve` fails if `-board-url` is set and this can't be found. |
+| `-board-refresh` | `60s` | How often the board view reads the board again. At least `10s`. |
 
 ## A certificate
 

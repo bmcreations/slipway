@@ -150,6 +150,12 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		if allow(w, r, http.MethodPut, http.MethodDelete) {
 			s.handleStatusSource(w, r, strings.TrimPrefix(p, "/api/status/"))
 		}
+	case p == "/api/board":
+		s.serveBoardAPI(w, r, "")
+	case strings.HasPrefix(p, "/api/board/"):
+		s.serveBoardAPI(w, r, strings.TrimPrefix(p, "/api/board/"))
+	case p == "/board" || strings.HasPrefix(p, "/board/"):
+		s.serveBoardPage(w, r, strings.TrimPrefix(p, "/board"))
 	default:
 		writeError(w, http.StatusNotFound, "no route %s", p)
 	}
