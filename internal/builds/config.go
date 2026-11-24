@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/bmcreations/slipway/internal/board"
 )
 
 // ConfigFile is the name `slipway build` looks for in a repository.
@@ -38,9 +40,9 @@ const (
 	Android = "android"
 )
 
-// RepoConfig is .slipway.json. Only `slipway build` reads it, in the
-// caller's shell, with the same trust as a Makefile in the same repository:
-// the server never sees the commands it names.
+// RepoConfig is .slipway.json. `slipway build` and `slipway board mirror`
+// read it, in the caller's shell, with the same trust as a Makefile in the
+// same repository: the server never sees the commands it names.
 type RepoConfig struct {
 	Version int `json:"version"`
 	// Name is the project: a path segment in install links and a directory
@@ -52,6 +54,37 @@ type RepoConfig struct {
 	Server  string         `json:"server,omitempty"`
 	IOS     *IOSRecipe     `json:"ios,omitempty"`
 	Android *AndroidRecipe `json:"android,omitempty"`
+	// Board is the repository's channel on the team board, and whether
+	// `slipway board mirror` copies its tasks to GitHub issues. Nil: no
+	// mirror.
+	Board *BoardConfig `json:"board,omitempty"`
+}
+
+// BoardConfig names the repository's board channel. It names no board,
+// no other channel and no person: the file can be public.
+type BoardConfig struct {
+	Channel string        `json:"channel"`
+	Mirror  *MirrorConfig `json:"mirror,omitempty"`
+}
+
+// MirrorConfig says where the channel's tasks are copied. To is "github",
+// the only target so far; Repo is owner/name; Kinds maps a task's kind label
+// to the GitHub label its issue gets, and a kind not listed is not copied.
+type MirrorConfig struct {
+	To    string            `json:"to"`
+	Repo  string            `json:"repo"`
+	Kinds map[string]string `json:"kinds,omitempty"`
+}
+
+// DefaultMirrorKinds is what Kinds means when it is left out.
+var DefaultMirrorKinds = map[string]string{"bug": "bug", "feature": "enhancement"}
+
+// KindLabels is Kinds, or DefaultMirrorKinds when it is left out.
+func (m *MirrorConfig) KindLabels() map[string]string {
+	if m.Kinds == nil {
+		return DefaultMirrorKinds
+	}
+	return m.Kinds
 }
 
 // IOSRecipe builds a device IPA. With Steps, they run and App names the
@@ -180,8 +213,13 @@ func (c RepoConfig) Validate() error {
 	if c.Server != "" && !strings.HasPrefix(c.Server, "http://") && !strings.HasPrefix(c.Server, "https://") {
 		return fmt.Errorf("server %q: want an http or https URL", c.Server)
 	}
-	if c.IOS == nil && c.Android == nil {
-		return errors.New("has neither ios nor android")
+	if c.IOS == nil && c.Android == nil && c.Board == nil {
+		return errors.New("has neither ios nor android, nor a board")
+	}
+	if c.Board != nil {
+		if err := c.Board.validate(); err != nil {
+			return fmt.Errorf("board: %w", err)
+		}
 	}
 	if c.IOS != nil {
 		if err := c.IOS.validate(); err != nil {
@@ -191,6 +229,54 @@ func (c RepoConfig) Validate() error {
 	if c.Android != nil {
 		if err := c.Android.validate(); err != nil {
 			return fmt.Errorf("android: %w", err)
+		}
+	}
+	return nil
+}
+
+var (
+	// githubRepo is owner/name as GitHub allows them.
+	githubRepo = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$`)
+	kindName   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	// githubLabel is a label name gh passes on as one: no comma, which gh
+	// splits on, and no leading dash.
+	githubLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$`)
+)
+
+// ValidGitHubRepo reports whether s is owner/name.
+func ValidGitHubRepo(s string) bool {
+	if !githubRepo.MatchString(s) {
+		return false
+	}
+	name := s[strings.Index(s, "/")+1:]
+	return name != "." && name != ".."
+}
+
+func (b *BoardConfig) validate() error {
+	// `vercel board read` takes a message ID or number where a channel
+	// goes, so a channel that looks like one is refused.
+	if !board.ValidChannel(b.Channel) || strings.HasPrefix(b.Channel, "msg_") || strings.Trim(b.Channel, "0123456789") == "" {
+		return fmt.Errorf("channel %q: want a channel path such as app or team/app", b.Channel)
+	}
+	m := b.Mirror
+	if m == nil {
+		return nil
+	}
+	if m.To != "github" {
+		return fmt.Errorf("mirror.to %q: not supported yet; only github is", m.To)
+	}
+	if !ValidGitHubRepo(m.Repo) {
+		return fmt.Errorf("mirror.repo %q: want owner/name", m.Repo)
+	}
+	if m.Kinds != nil && len(m.Kinds) == 0 {
+		return errors.New("mirror.kinds is empty, so nothing would be copied; leave it out for bug and feature")
+	}
+	for kind, label := range m.Kinds {
+		if !kindName.MatchString(kind) {
+			return fmt.Errorf("mirror.kinds: %q is not a kind label", kind)
+		}
+		if !githubLabel.MatchString(label) {
+			return fmt.Errorf("mirror.kinds[%q]: %q is not a GitHub label slipway passes on (no comma, at most 50 characters)", kind, label)
 		}
 	}
 	return nil

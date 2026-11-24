@@ -82,7 +82,9 @@ before `build`, `rekey` or `delete_build`.
 
 The board link has no rekey tool for that reason: a client approving every
 tool could replace it and break the owner's bookmark without asking. Run
-`slipway board rekey` instead.
+`slipway board rekey` instead. For the same reason no tool copies the board to
+GitHub: such a client would publish issues without asking. Run
+`slipway board mirror` instead.
 
 Every result carries its links as text: the build's page, its install link
 (`itms-services://` on iOS, the APK on Android), the file, and for iOS the

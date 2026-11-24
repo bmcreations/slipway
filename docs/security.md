@@ -56,8 +56,30 @@ as an install key, and it is the only check.
   characters. The pages send the same headers, with a Content-Security-Policy
   that allows no script, and board text renders through `html/template`,
   which escapes it.
-- **Nothing on the page writes.** slipway runs only the CLI's read verbs, and
-  the page's filters never reach the CLI.
+- **Nothing on the page writes.** The view runs only the CLI's read verbs,
+  and the page's filters never reach the CLI. The one board write slipway
+  makes is `slipway board mirror -apply`'s: one `github=` label per issue it
+  opens.
+
+## The board mirror
+
+`slipway board mirror` copies a channel's tasks to GitHub issues, which may be
+public (see [board.md](board.md#copying-a-channel-to-github)). A public issue
+can be read and indexed before anyone deletes it, so the mirror errs toward
+sending less.
+
+- **Off unless the repository says so.** Only a `board.mirror` block in the
+  repository's own `.slipway.json` turns it on, and it names one channel and
+  one repository.
+- **Text only.** The issue gets the task's text and no labels, IDs, author or
+  board links. `@name` loses its `@`.
+- **Held, not sent.** Text with a tailnet name or address, a slipway link, a
+  board message ID, an email address, the board's URL or another channel's
+  name is reported and never sent.
+- **Nothing without a plan.** A run without `-apply` changes nothing.
+  `-apply` acts only on a plan's entries whose task text still hashes the
+  same, and decides each one again from a fresh read.
+- **No MCP tool.** An agent can't publish an issue through slipway.
 
 ## The loopback API
 

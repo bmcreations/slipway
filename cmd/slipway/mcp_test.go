@@ -179,6 +179,13 @@ func TestMCPToolList(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	// No tool copies the board to GitHub: an agent on always-approve could
+	// publish an issue, and a public issue can't be taken back.
+	for n, tool := range got {
+		if strings.Contains(strings.ToLower(n+" "+tool.Description), "mirror") {
+			t.Errorf("tool %s offers the board mirror", n)
+		}
+	}
 	if len(got) != len(want) {
 		t.Errorf("tools %v, want %d", names, len(want))
 	}

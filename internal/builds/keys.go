@@ -18,7 +18,11 @@ import (
 // lowercase so it survives being read aloud or typed. Whoever has a build's
 // link can install that build and nothing else, so the key is kept readable
 // (0600) for the page to show the link again, unlike a session token.
-var keyPattern = regexp.MustCompile(`^[a-z2-7]{26}$`)
+var keyPattern = regexp.MustCompile(`^` + KeyExpr + `$`)
+
+// KeyExpr is a key's shape as a regular expression, unanchored, for
+// finding one in text.
+const KeyExpr = `[a-z2-7]{26}`
 
 var keyEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 

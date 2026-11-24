@@ -45,8 +45,10 @@ for a in "$@"; do
 done
 case "$verb" in
 whoami) f=whoami ;;
-channels) f=channels ;;
+channels)
+  if [ "$after" = first ]; then f=channels; else f="channels-$after"; fi ;;
 tasks) f="tasks-$after" ;;
+label) f=label ;;
 read)
   arg=$(printf '%s' "$3" | tr / _)
   case "$*" in
@@ -532,5 +534,109 @@ func TestParseFilterDropsWhatItDoesNotTake(t *testing.T) {
 	f := ParseFilter(url.Values{"channel": {"--ensure"}, "state": {"bogus"}, "kind": {"<b>"}, "group": {"x"}, "q": {strings.Repeat("a", 300)}})
 	if f != (Filter{Group: "state"}) {
 		t.Fatalf("filter %+v", f)
+	}
+}
+
+func TestChannelNamesPages(t *testing.T) {
+	page := func(next any, paths ...string) map[string]any {
+		var list []map[string]string
+		for _, p := range paths {
+			list = append(list, map[string]string{"path": p})
+		}
+		return map[string]any{"channels": list, "next": next}
+	}
+	t.Run("follows next and keeps every name", func(t *testing.T) {
+		f := newFake(t)
+		// "Odd Name" is one Channels drops; the mirror needs it to hold a task.
+		f.set("channels", page("c1", "ops", "Odd Name"))
+		f.set("channels-c1", page(nil, "web/app"))
+		names, complete, err := f.client().ChannelNames(context.Background())
+		if err != nil || !complete || strings.Join(names, "|") != "ops|Odd Name|web/app" {
+			t.Fatalf("%q complete %v err %v", names, complete, err)
+		}
+		if got := f.argv(); len(got) != 2 || !strings.HasPrefix(got[1], "board channels --after c1 --json --url ") {
+			t.Fatalf("argv %q", got)
+		}
+	})
+	t.Run("the cap is not complete", func(t *testing.T) {
+		f := newFake(t)
+		f.set("channels", page("c1", "a0"))
+		for i := 1; i <= taskPages; i++ {
+			f.set(fmt.Sprintf("channels-c%d", i), page(fmt.Sprintf("c%d", i+1), fmt.Sprintf("a%d", i)))
+		}
+		names, complete, err := f.client().ChannelNames(context.Background())
+		if err != nil || complete || len(names) != taskPages {
+			t.Fatalf("%d names, complete %v, err %v", len(names), complete, err)
+		}
+	})
+	t.Run("a cursor that reads as a flag is refused", func(t *testing.T) {
+		f := newFake(t)
+		f.set("channels", page("--ensure", "ops"))
+		if _, _, err := f.client().ChannelNames(context.Background()); err == nil {
+			t.Fatal("followed a cursor starting with -")
+		}
+		if n := len(f.argv()); n != 1 {
+			t.Fatalf("%d calls, want 1", n)
+		}
+	})
+}
+
+func TestClosedTasks(t *testing.T) {
+	f := newFake(t)
+	done := msg(id(1), "web/app", "ship it", map[string]string{"kind": "bug", "board.task": Completed}, other, &Task{State: Completed})
+	f.set("finished-web_app", map[string]any{"threads": []Thread{{Message: done}}, "cursor": "x"})
+	list, err := f.client().ClosedTasks(context.Background(), "web/app", 100)
+	if err != nil || len(list) != 1 || list[0].Message.ID != id(1) {
+		t.Fatalf("%+v %v", list, err)
+	}
+	want := "board read web/app -n 100 --label board.task=completed|canceled --json --url " + testBoard
+	if got := f.argv(); len(got) != 1 || got[0] != want {
+		t.Fatalf("argv %q, want %q", got, want)
+	}
+	for _, c := range []struct {
+		ch string
+		n  int
+	}{{"--ensure", 5}, {"web/app", 0}, {"web/app", 501}} {
+		if _, err := f.client().ClosedTasks(context.Background(), c.ch, c.n); err == nil {
+			t.Errorf("%q %d passed", c.ch, c.n)
+		}
+	}
+	if n := len(f.argv()); n != 1 {
+		t.Fatalf("%d calls, want 1", n)
+	}
+}
+
+func TestWriterSetsOnlyTheGitHubLabel(t *testing.T) {
+	f := newFake(t)
+	f.set("label", map[string]any{"id": id(1)})
+	w := &Writer{Bin: f.bin, URL: testBoard, Timeout: 10 * time.Second}
+	if err := w.LinkIssue(context.Background(), id(1), "acme/app", 12); err != nil {
+		t.Fatal(err)
+	}
+	want := "board label " + id(1) + " github=acme/app#12 --if-unset github --json --url " + testBoard
+	if got := f.argv(); len(got) != 1 || got[0] != want {
+		t.Fatalf("argv %q, want %q", got, want)
+	}
+	for _, c := range []struct {
+		id, repo string
+		n        int
+	}{{"--ensure", "acme/app", 1}, {id(1), "acme", 1}, {id(1), "acme/app x=y", 1}, {id(1), "-x/app", 1}, {id(1), "acme/app", 0}} {
+		if err := w.LinkIssue(context.Background(), c.id, c.repo, c.n); err == nil {
+			t.Errorf("%+v passed", c)
+		}
+	}
+	if n := len(f.argv()); n != 1 {
+		t.Fatalf("%d calls ran with bad arguments", n)
+	}
+	f.fail("label", `{"status":"error","error":{"code":"forbidden","message":"no"}}`)
+	if err := w.LinkIssue(context.Background(), id(1), "acme/app", 12); err == nil {
+		t.Fatal("a failed label call passed")
+	}
+}
+
+func TestViewerMay(t *testing.T) {
+	v := Viewer{Can: map[string][]string{"*": {"read"}, "web/app": {"label"}}}
+	if !v.May("read", "ops") || !v.May("label", "web/app") || v.May("label", "ops") || (Viewer{}).May("read", "ops") {
+		t.Fatalf("May: %+v", v)
 	}
 }

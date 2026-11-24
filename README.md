@@ -25,6 +25,11 @@ a `manifest.plist` and serves a folder over HTTPS until someone stops it.
   at `/board/`, and as a read-only link a phone on the tailnet opens: what
   needs you, milestones, and tasks grouped by state, channel or kind. It reads
   through the `vercel` CLI and never writes to the board.
+- **The board mirror**: `slipway board mirror` copies an app's board channel
+  to its GitHub issues, when the app's `.slipway.json` asks for it. It prints
+  what it would open and close first, holds back tasks that name tailnet
+  hosts or other channels, and `-apply` acts only on a plan you made, labelling
+  each task it copied so it isn't opened twice.
 - **`slipway mcp`** is an MCP server, so Claude Code, Codex, Grok Build or any
   other MCP client can start builds, wait on them, list, pin, rekey or delete
   builds, and get the board link, as tools.
