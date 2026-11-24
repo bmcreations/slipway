@@ -1,0 +1,91 @@
+# Running the server
+
+`slipway serve` stores builds and answers on two listeners:
+
+| Listener | Default | Serves | Who reaches it |
+| --- | --- | --- | --- |
+| API | `http://127.0.0.1:18470` | the Builds page, the board view at `/board/`, `/api/...` | processes on this Mac, and loupe's proxy |
+| Install links | the address of `-public-url` | `/i/...` only, and `/b/...` with `-board-url` | phones on the tailnet |
+
+The API listener has no token. It refuses any address that isn't loopback, and
+it refuses requests a browser page could forge (see
+[security.md](security.md#the-loopback-api)). The install listener serves
+nothing but install links. A link's key is its only credential, so a phone can
+install without signing in to anything.
+
+## Flags
+
+| Flag | Default | |
+| --- | --- | --- |
+| `-addr` | `127.0.0.1:18470` | API address. Must be loopback. |
+| `-public-url` | required | The HTTPS origin install links are built on, e.g. `https://mac.example.ts.net:18471`. Every link and QR code uses it; slipway never builds a link from a request's `Host`. |
+| `-public-addr` | the host of `-public-url`, resolved, with its port | Where the install listener binds. Resolving the tailnet name binds the tailnet address only, not every interface. |
+| `-cert`, `-key` | required | The certificate and key for `-public-url`'s host. Read in place at startup; never copied. |
+| `-data` | `~/Library/Application Support/slipway` | Holds `builds/`, `keys.json`, `status/` and, once the board link is asked for, `board.key`. Created 0700. |
+| `-keep` | `10` | Builds kept per project and platform. Pinned builds aren't counted. |
+| `-max-upload` | 2 GiB | Largest IPA or APK an upload may carry. |
+| `-loupe` | `https://localhost:18456` | The loupe to register with. `""` turns registration off. |
+| `-loupe-token-file` | `~/Library/Caches/loupe/token` | loupe's shared token. `LOUPE_TOKEN` is used instead unless this flag is set. |
+| `-board-url` | off | The Vercel Board to show at `/board/` and through the `/b/` link. See [board.md](board.md). |
+| `-vercel` | `vercel` | The CLI the board view reads through. `serve` fails if `-board-url` is set and this can't be found. |
+| `-board-refresh` | `60s` | How often the board view reads the board again. At least `10s`. |
+
+## A certificate
+
+iOS installs an app only from an HTTPS manifest with a certificate it trusts,
+so a self-signed certificate doesn't work. Tailscale issues a publicly trusted
+one for the Mac's tailnet name once HTTPS is turned on for the tailnet:
+
+```sh
+tailscale cert mac.example.ts.net
+# writes mac.example.ts.net.crt and mac.example.ts.net.key
+```
+
+The certificate lasts 90 days. Run `tailscale cert` again before it expires,
+then restart slipway, which reads the files only at startup.
+
+Any port works. An iPhone was tested installing from `:18471` as well as from
+`:443`, so slipway doesn't need `tailscale serve` or a privileged port.
+
+## Starting it at login
+
+A LaunchAgent keeps it running. Save this as
+`~/Library/LaunchAgents/dev.bmcreations.slipway.plist`, with your own paths:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.bmcreations.slipway</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/go/bin/slipway</string>
+    <string>serve</string>
+    <string>-public-url</string><string>https://mac.example.ts.net:18471</string>
+    <string>-cert</string><string>/Users/you/.config/slipway/mac.example.ts.net.crt</string>
+    <string>-key</string><string>/Users/you/.config/slipway/mac.example.ts.net.key</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/Users/you/Library/Logs/slipway.log</string>
+</dict>
+</plist>
+```
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.bmcreations.slipway.plist
+```
+
+If the tailnet address isn't up yet when launchd starts slipway, the install
+listener fails to bind, slipway exits, and `KeepAlive` starts it again.
+
+## Storage
+
+Each build is a directory, `builds/<id>/`, holding `meta.json`,
+`app.ipa` or `app.apk`, and `build.log` when the upload carried one. Files are
+0600. An upload is written to a scratch directory and moved into place when it
+is complete, so a failed upload leaves nothing behind.
+
+After each upload slipway prunes the project's builds for that platform down
+to `-keep`, oldest first, skipping pinned ones.

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Builds</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <h1>Builds</h1>
+  <span id="updated" class="muted"></span>
+  <a href="board/">Board</a>
+</header>
+<main>
+  <p id="error" class="error" role="alert" hidden></p>
+  <section id="status" hidden>
+    <h2>In progress</h2>
+    <ul id="status-items" class="status"></ul>
+  </section>
+  <div id="projects"></div>
+  <p id="empty" class="empty" hidden>No builds yet. Run <code>slipway build</code> in a repository that has a <code>.slipway.json</code>.</p>
+</main>
+<dialog id="qr" aria-labelledby="qr-title">
+  <h2 id="qr-title">Scan to install</h2>
+  <img alt="QR code for the install link" width="256" height="256">
+  <p class="qr-link"></p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="log" aria-labelledby="log-title">
+  <h2 id="log-title">Build log</h2>
+  <pre></pre>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+</body>
+</html>
