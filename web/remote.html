@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Build">
+<meta name="format-detection" content="telephone=no">
+<title>Build</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="remote.css">
+<script type="module" src="remote.js"></script>
+</head>
+<body>
+<main id="remote">
+  <header class="nav">
+    <h1>Build</h1>
+  </header>
+
+  <p id="error" class="banner" role="alert" hidden></p>
+
+  <section id="start" hidden>
+    <ul class="group">
+      <li class="cell pick" id="project-row">
+        <label for="project">Project</label>
+        <select id="project"></select>
+      </li>
+      <li class="cell" id="platform-row" hidden>
+        <span class="label" id="platform-label">Platform</span>
+        <div class="segmented" id="platform" role="radiogroup" aria-labelledby="platform-label"></div>
+      </li>
+      <li class="cell pick">
+        <label for="ref">Branch</label>
+        <select id="ref"></select>
+      </li>
+      <li class="cell link" id="fetch-row" hidden><button type="button" id="fetch">Fetch Branches</button></li>
+    </ul>
+    <p class="footer" id="ref-footer"></p>
+    <button type="button" id="build" class="filled">Build</button>
+  </section>
+
+  <section id="job" hidden aria-live="polite">
+    <h2 class="header" id="job-header">Build</h2>
+    <div class="group job">
+      <div class="cell column">
+        <div class="job-title" id="job-title"></div>
+        <div class="secondary" id="job-source"></div>
+        <div class="job-state" id="job-state"></div>
+        <div class="progress" id="job-progress" hidden><span></span></div>
+        <div class="log-line" id="job-line"></div>
+      </div>
+    </div>
+    <a class="filled" id="job-install" hidden>Install</a>
+    <ul class="group" id="job-actions">
+      <li class="cell link" id="job-page-row" hidden><a id="job-page">Open Install Page</a></li>
+      <li class="cell link" id="job-log-row"><button type="button" id="job-log-toggle">Show Log</button></li>
+      <li class="cell link" id="job-cancel-row" hidden><button type="button" class="destructive" id="job-cancel">Cancel Build</button></li>
+      <li class="cell link" id="job-new-row" hidden><button type="button" id="job-new">New Build</button></li>
+    </ul>
+    <pre class="log" id="job-log" hidden></pre>
+  </section>
+
+  <section id="notify" hidden>
+    <h2 class="header">Notifications</h2>
+    <ul class="group">
+      <li class="cell" id="notify-row">
+        <label for="notify-toggle">Notify Me When Builds Finish</label>
+        <input type="checkbox" role="switch" id="notify-toggle">
+      </li>
+      <li class="cell link" id="notify-test-row" hidden><button type="button" id="notify-test">Send Test Notification</button></li>
+    </ul>
+    <p class="footer" id="notify-footer"></p>
+  </section>
+
+  <section id="recent" hidden>
+    <h2 class="header">Recent</h2>
+    <ul class="group" id="recent-list"></ul>
+  </section>
+</main>
+</body>
+</html>

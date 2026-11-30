@@ -1,6 +1,7 @@
 // The Builds page. Every URL here is relative, so the page works at
 // slipway's own address and under loupe's /api/ext/slipway/ prefix alike.
-// The helpers above api() are pure and exported for web/run-tests.mjs.
+// The helpers above api() are pure and exported for web/run-tests.mjs;
+// api() and el() are exported for the remote build page (remote.js).
 
 const POLL_MS = 5000;
 
@@ -84,7 +85,7 @@ export function writeInit(opts = {}) {
   return init;
 }
 
-async function api(path, opts = {}) {
+export async function api(path, opts = {}) {
   const res = await fetch(path, writeInit(opts));
   if (!res.ok) {
     let msg = res.status + ' ' + res.statusText;
@@ -98,7 +99,7 @@ async function api(path, opts = {}) {
   return ct.includes('json') ? res.json() : res.text();
 }
 
-function el(tag, attrs = {}, ...children) {
+export function el(tag, attrs = {}, ...children) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (v === undefined || v === null || v === false) continue;
