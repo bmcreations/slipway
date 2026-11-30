@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/bmcreations/slipway/internal/builds"
+	"github.com/bmcreations/slipway/internal/jobs"
 	"github.com/bmcreations/slipway/internal/server"
 	"github.com/bmcreations/slipway/internal/tailnet"
 )
@@ -552,9 +553,22 @@ type stack struct {
 
 func (s *stack) apiURL() string { return s.api.URL }
 
-func startStack(t *testing.T) *stack {
+// startStack is a slipway serve on httptest servers. Its job API builds
+// projects, each with the built slipway binary.
+func startStack(t *testing.T, projects ...string) *stack {
 	t.Helper()
 	dir := t.TempDir()
+	builder := &jobs.ExecBuilder{KillGrace: 2 * time.Second}
+	if len(projects) > 0 {
+		builder.Exe = slipwayBinary(t)
+	}
+	runner, err := jobs.New(jobs.Config{
+		Projects: projects, LogDir: filepath.Join(dir, "jobs"), WorktreeDir: filepath.Join(dir, "worktrees"),
+		Builder: builder, Logf: func(string, ...any) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	certPath, keyPath := writeCert(t, dir)
 	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
@@ -596,7 +610,7 @@ func startStack(t *testing.T) *stack {
 		Store: store, Keys: keys, StatusDir: filepath.Join(dir, "status"),
 		PublicBase: "https://" + net.JoinHostPort(testTailnetName, strconv.Itoa(pubPort)),
 		Keep:       builds.DefaultKeep, MaxUpload: builds.DefaultMaxUploadBytes,
-		Logf: func(string, ...any) {},
+		Jobs: runner, Logf: func(string, ...any) {},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -615,8 +629,12 @@ func startStack(t *testing.T) *stack {
 		}
 		apiHandler.ServeHTTP(w, r)
 	})
+	builder.Server = "http://" + st.api.Listener.Addr().String()
 	st.api.Start()
 	t.Cleanup(st.api.Close)
+	// Before the API closes: Close waits for requests in flight, and a
+	// job's wait or event stream ends when its runner does.
+	t.Cleanup(runner.Shutdown)
 
 	oldDial, oldLookup, oldRoots := dialLink, lookupTailnet, linkRoots
 	t.Cleanup(func() { dialLink, lookupTailnet, linkRoots = oldDial, oldLookup, oldRoots })

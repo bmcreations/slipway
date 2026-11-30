@@ -906,9 +906,25 @@ func (c *apiClient) get(ctx context.Context, path string, out any) error {
 // out is not nil. Every method but GET and HEAD carries
 // server.RequestHeader, which the API wants before it changes anything.
 func (c *apiClient) send(ctx context.Context, method, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, nil)
+	return c.sendJSON(ctx, method, path, nil, out)
+}
+
+// sendJSON is send with in, when not nil, as the request's JSON body.
+func (c *apiClient) sendJSON(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, body)
 	if err != nil {
 		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		req.Header.Set(server.RequestHeader, "1")
@@ -925,7 +941,7 @@ func (c *apiClient) send(ctx context.Context, method, path string, out any) erro
 }
 
 // unreachablePrefix starts the error for a request that never reached
-// slipway serve. slipway mcp looks for it in a build's output.
+// slipway serve.
 const unreachablePrefix = "slipway serve isn't reachable at "
 
 // unreachableError is a request that never reached slipway serve: nothing
@@ -953,8 +969,17 @@ func decodeAnswer(resp *http.Response, path string, out any) error {
 	} else if resp.StatusCode == http.StatusNotFound {
 		msg = "this is not slipway serve's API"
 	}
-	return fmt.Errorf("%s: %d: %s", path, resp.StatusCode, msg)
+	return &statusError{path: path, status: resp.StatusCode, msg: msg}
 }
+
+// statusError is an answer from the API that is not a 2xx.
+type statusError struct {
+	path   string
+	status int
+	msg    string
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("%s: %d: %s", e.path, e.status, e.msg) }
 
 // uploadBuild streams the app, its meta and the log's tail to the server
 // as one multipart body, without holding the app in memory.

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,19 +26,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bmcreations/slipway/internal/builds"
+	"github.com/bmcreations/slipway/internal/jobs"
 	"github.com/bmcreations/slipway/internal/server"
 )
 
 // connectMCP is a client session on slipway mcp's server, over the SDK's
 // in-memory transport.
-func connectMCP(t *testing.T, apiBase string, jobs *jobManager) *mcp.ClientSession {
+func connectMCP(t *testing.T, apiBase string) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
-	if jobs == nil {
-		jobs = testJobs(t, "")
-	}
+	ended, endSession := context.WithCancel(ctx)
+	api := newAPIClient(mustParse(t, apiBase))
 	ct, st := mcp.NewInMemoryTransports()
-	ss, err := newMCPServer(newAPIClient(mustParse(t, apiBase)), jobs).Connect(ctx, st, nil)
+	ss, err := newMCPServer(api, newBuildTools(api, ended)).Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,27 +47,11 @@ func connectMCP(t *testing.T, apiBase string, jobs *jobManager) *mcp.ClientSessi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		endSession()
 		cs.Close()
 		ss.Wait()
-		jobs.shutdown()
 	})
 	return cs
-}
-
-// testJobs is a job manager that runs the built slipway binary, when
-// exe is given, with short waits.
-func testJobs(t *testing.T, exe string) *jobManager {
-	t.Helper()
-	m, err := newJobManager("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exe != "" {
-		m.exe = exe
-	}
-	m.earlyWait = 3 * time.Second
-	m.killGrace = 2 * time.Second
-	return m
 }
 
 var (
@@ -155,7 +140,7 @@ func callErr(t *testing.T, cs *mcp.ClientSession, name string, args map[string]a
 
 // The tool list is the contract the docs are written against.
 func TestMCPToolList(t *testing.T) {
-	cs := connectMCP(t, "http://127.0.0.1:1", nil)
+	cs := connectMCP(t, "http://127.0.0.1:1")
 	init := cs.InitializeResult()
 	if init.ServerInfo.Name != "slipway" || init.ServerInfo.Version != version || !strings.Contains(init.Instructions, "build_status") || !strings.Contains(init.Instructions, "loupe") {
 		t.Errorf("initialize: %+v", init)
@@ -264,7 +249,7 @@ func TestMCPAPITools(t *testing.T) {
 	st.mu.Lock()
 	st.writes = nil
 	st.mu.Unlock()
-	cs := connectMCP(t, st.apiURL(), nil)
+	cs := connectMCP(t, st.apiURL())
 
 	// Every link reads verbatim in the text: an iOS install link's & too.
 	var list buildsOut
@@ -379,7 +364,7 @@ func deadServer(t *testing.T) string {
 // pass the tools' output schemas: a mismatch is a protocol error.
 func TestMCPAnswerShapes(t *testing.T) {
 	st := startStack(t)
-	cs := connectMCP(t, st.apiURL(), nil)
+	cs := connectMCP(t, st.apiURL())
 
 	var list buildsOut
 	for _, args := range []map[string]any{nil, {"project": "nothing-here"}} {
@@ -421,7 +406,7 @@ func TestMCPAnswerShapes(t *testing.T) {
 // and each API tool says where it looked and what to start.
 func TestMCPServeDown(t *testing.T) {
 	dead := deadServer(t)
-	cs := connectMCP(t, dead, nil)
+	cs := connectMCP(t, dead)
 	if _, err := cs.ListTools(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -487,8 +472,12 @@ func waitGone(t *testing.T, pid int, d time.Duration) {
 	t.Fatalf("step %d is still running", pid)
 }
 
+// The build tool refuses a dir it can't resolve to a project itself, and
+// passes on serve's refusals: a bad request, or a project serve does not
+// build.
 func TestMCPBuildRefusals(t *testing.T) {
-	cs := connectMCP(t, "http://127.0.0.1:1", testJobs(t, slipwayBinary(t)))
+	st := startStack(t)
+	cs := connectMCP(t, st.apiURL())
 	file := filepath.Join(t.TempDir(), "file")
 	os.WriteFile(file, nil, 0o644)
 	repo := buildRepo(t)
@@ -499,91 +488,113 @@ func TestMCPBuildRefusals(t *testing.T) {
 		{map[string]any{"dir": "relative/repo"}, "absolute path"},
 		{map[string]any{"dir": filepath.Join(repo, "missing")}, "no such file"},
 		{map[string]any{"dir": file}, "not a directory"},
+		{map[string]any{"dir": t.TempDir()}, "no .slipway.json"},
 		{map[string]any{"dir": repo, "platform": "windows"}, "platform"},
 		{map[string]any{"dir": repo, "platform": "ios", "configuration": "-quiet"}, "configuration"},
 		{map[string]any{"dir": repo, "platform": "ios", "configuration": "Release; rm -rf /"}, "configuration"},
+		{map[string]any{"dir": repo, "ref": "--upload-pack=x"}, "ref"},
+		{map[string]any{"dir": repo}, "403: project"},
 	} {
 		if e := callErr(t, cs, "build", c.args); !strings.Contains(e, c.want) {
 			t.Errorf("build %v: %s, want %q", c.args, e, c.want)
 		}
 	}
-	callErr(t, cs, "build_status", map[string]any{"job": "job-99"})
-	callErr(t, cs, "build_cancel", map[string]any{"job": "job-99"})
+	for _, name := range []string{"build_status", "build_cancel"} {
+		if e := callErr(t, cs, name, map[string]any{"job": "j-none"}); !strings.Contains(e, "404") {
+			t.Errorf("%s of no job: %s", name, e)
+		}
+	}
 }
 
 // An early failure comes back from build itself, with what to do.
 func TestMCPBuildFailsEarly(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	t.Setenv("SLIPWAY_SERVER", "")
-	exe := slipwayBinary(t)
-
-	// No .slipway.json from here up.
-	cs := connectMCP(t, "http://127.0.0.1:1", testJobs(t, exe))
-	res, text := callTool(t, cs, "build", map[string]any{"dir": tmp})
+	// The recipe has no iOS build: slipway build fails before any step.
+	repo := buildRepo(t)
+	st := startStack(t, repo)
+	cs := connectMCP(t, st.apiURL())
+	res, text := callTool(t, cs, "build", map[string]any{"dir": repo, "platform": "ios"})
 	var out jobOut
 	raw, _ := json.Marshal(res.StructuredContent)
 	json.Unmarshal(raw, &out)
-	if !res.IsError || out.State != jobFailed || !strings.Contains(out.Error, ".slipway.json") || !strings.Contains(out.Error, "exit status 1") {
-		t.Errorf("build with no .slipway.json: %+v\n%s", out, text)
+	if !res.IsError || out.State != jobFailed || !strings.Contains(out.Error, "exit status 1") || !strings.Contains(out.Error, "ios") {
+		t.Errorf("build of a platform the recipe lacks: %+v\n%s", out, text)
 	}
 
-	// The server is down: the recipe never runs.
-	jobs := testJobs(t, exe)
-	jobs.server = deadServer(t)
-	cs = connectMCP(t, "http://127.0.0.1:1", jobs)
-	repo := androidRepo(t, `[["cp", "prebuilt.apk", "build/marker.apk"]]`)
-	res, text = callTool(t, cs, "build", map[string]any{"dir": repo})
-	if !res.IsError || !strings.Contains(text, "slipway serve isn't reachable at "+jobs.server) || !strings.Contains(text, "`slipway serve`") {
-		t.Errorf("build with the server down: %s", text)
+	// The server is down.
+	dead := deadServer(t)
+	cs = connectMCP(t, dead)
+	if e := callErr(t, cs, "build", map[string]any{"dir": repo}); !strings.Contains(e, "slipway serve isn't reachable at "+dead) || !strings.Contains(e, "`slipway serve`") {
+		t.Errorf("build with the server down: %s", e)
 	}
-	if _, err := os.Stat(filepath.Join(repo, "app", "build", "marker.apk")); err == nil {
-		t.Error("the build ran before the server answered")
+
+	// A slipway serve from before the job API.
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, `{"error": "no route %s"}`, r.URL.Path)
+	}))
+	t.Cleanup(old.Close)
+	cs = connectMCP(t, old.URL)
+	if e := callErr(t, cs, "build", map[string]any{"dir": repo}); !strings.Contains(e, "predates") {
+		t.Errorf("build against a serve with no job API: %s", e)
 	}
 }
 
-// build_cancel ends a build and every step it started, including one
-// that ignores SIGTERM.
-func TestMCPBuildCancel(t *testing.T) {
-	st := startStack(t)
+// A second build of one repository queues behind the first, and
+// build_cancel ends a build and every step it started, including one that
+// ignores SIGTERM.
+func TestMCPBuildQueueAndCancel(t *testing.T) {
 	t.Setenv("ANDROID_HOME", fakeSDK(t))
-	jobs := testJobs(t, slipwayBinary(t))
-	jobs.server = st.apiURL()
-	cs := connectMCP(t, st.apiURL(), jobs)
-
+	type run struct {
+		ignoreTerm bool
+		pidFile    string
+		repo       string
+	}
+	var runs []run
+	var projects []string
 	for _, ignoreTerm := range []bool{false, true} {
 		pidFile := filepath.Join(t.TempDir(), "pid")
 		repo := buildRepo(t, sleepStep(pidFile, ignoreTerm))
+		runs = append(runs, run{ignoreTerm, pidFile, repo})
+		projects = append(projects, repo)
+	}
+	st := startStack(t, projects...)
+	cs := connectMCP(t, st.apiURL())
+
+	for _, r := range runs {
 		var out jobOut
-		callOK(t, cs, "build", map[string]any{"dir": repo, "verify": false}, &out)
+		callOK(t, cs, "build", map[string]any{"dir": r.repo, "verify": false}, &out)
 		if out.State != jobRunning || out.Job == "" {
 			t.Fatalf("build: %+v", out)
 		}
-		pid := waitPID(t, pidFile)
+		pid := waitPID(t, r.pidFile)
 
-		// One build per repository at a time.
-		if e := callErr(t, cs, "build", map[string]any{"dir": repo, "verify": false}); !strings.Contains(e, out.Job+" is already building") {
-			t.Errorf("second build of one repository: %s", e)
-		}
-		sub := filepath.Join(repo, "sub")
+		// From a subdirectory, it is the same project, and waits its turn.
+		sub := filepath.Join(r.repo, "sub")
 		os.Mkdir(sub, 0o755)
-		if e := callErr(t, cs, "build", map[string]any{"dir": sub, "verify": false}); !strings.Contains(e, out.Job+" is already building "+repo) {
-			t.Errorf("second build from a subdirectory of the repository: %s", e)
+		var queued jobOut
+		callOK(t, cs, "build", map[string]any{"dir": sub, "verify": false}, &queued)
+		if queued.State != jobQueued || queued.Project != out.Project || queued.Job == out.Job {
+			t.Errorf("second build of one repository: %+v, first %+v", queued, out)
 		}
 		var polled jobOut
 		callOK(t, cs, "build_status", map[string]any{"job": out.Job, "wait_seconds": 0}, &polled)
-		if polled.State != jobRunning || polled.ElapsedSeconds <= 0 {
+		if polled.State != jobRunning || polled.ElapsedSeconds <= 0 || polled.Started == "" {
 			t.Errorf("build_status: %+v", polled)
+		}
+		var canceled jobOut
+		callOK(t, cs, "build_cancel", map[string]any{"job": queued.Job}, &canceled)
+		if canceled.State != jobCanceled || canceled.Started != "" {
+			t.Errorf("build_cancel of the queued job: %+v", canceled)
 		}
 
 		start := time.Now()
-		var canceled jobOut
 		callOK(t, cs, "build_cancel", map[string]any{"job": out.Job}, &canceled)
 		if canceled.State != jobCanceled {
-			t.Errorf("ignoreTerm %v: build_cancel answered %+v", ignoreTerm, canceled)
+			t.Errorf("ignoreTerm %v: build_cancel answered %+v", r.ignoreTerm, canceled)
 		}
 		waitGone(t, pid, 5*time.Second)
-		if ignoreTerm && time.Since(start) < jobs.killGrace {
+		if r.ignoreTerm && time.Since(start) < 2*time.Second {
 			t.Errorf("a step that ignores SIGTERM ended in %v, before the SIGKILL", time.Since(start))
 		}
 		callOK(t, cs, "build_cancel", map[string]any{"job": out.Job}, &canceled)
@@ -593,72 +604,10 @@ func TestMCPBuildCancel(t *testing.T) {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if len(st.writes) != 0 {
-		t.Errorf("a canceled build uploaded: %q", st.writes)
-	}
-}
-
-// Only the last keepFinished finished jobs are kept.
-func TestMCPJobsKeepTheLastFinished(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	jobs := testJobs(t, slipwayBinary(t))
-	t.Cleanup(jobs.shutdown)
-	dir := t.TempDir()
-	var first *job
-	for i := 0; i <= keepFinished; i++ {
-		j, err := jobs.start(dir, "", "", true)
-		if err != nil {
-			t.Fatal(err)
+	for _, w := range st.writes {
+		if !strings.Contains(w, " /api/jobs") {
+			t.Errorf("a canceled build wrote to the API: %q", w)
 		}
-		<-j.done
-		if first == nil {
-			first = j
-		}
-	}
-	if _, err := jobs.get(first.id); err == nil {
-		t.Errorf("%s is still kept after %d more jobs", first.id, keepFinished)
-	}
-	if _, err := os.Stat(first.logPath); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("dropped job's log: %v", err)
-	}
-	jobs.mu.Lock()
-	n := len(jobs.jobs)
-	jobs.mu.Unlock()
-	if n != keepFinished {
-		t.Errorf("%d jobs kept, want %d", n, keepFinished)
-	}
-}
-
-func TestReadTail(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "log")
-	var b strings.Builder
-	for i := range 2000 {
-		fmt.Fprintf(&b, "line %d\n", i)
-	}
-	os.WriteFile(path, []byte(b.String()), 0o600)
-	tail := readTail(path)
-	if len(tail) > logTailBytes || !strings.HasPrefix(tail, "line ") || !strings.HasSuffix(tail, "line 1999\n") {
-		t.Errorf("tail %d bytes, starts %q", len(tail), tail[:20])
-	}
-	got := lastLines(tail, logTailLines)
-	lines := strings.Split(got, "\n")
-	if len(lines) != logTailLines || lines[0] != "line 1960" || lines[len(lines)-1] != "line 1999" {
-		t.Errorf("last lines: %q", got)
-	}
-	if readTail(filepath.Join(t.TempDir(), "none")) != "" {
-		t.Error("tail of a missing log")
-	}
-}
-
-func TestCappedBufferNeverFails(t *testing.T) {
-	c := &cappedBuffer{max: 8}
-	for _, s := range []string{"12345", "67890", "abc"} {
-		if n, err := c.Write([]byte(s)); n != len(s) || err != nil {
-			t.Fatalf("Write(%q) = %d, %v", s, n, err)
-		}
-	}
-	if string(c.Bytes()) != "12345678" {
-		t.Errorf("kept %q", c.Bytes())
 	}
 }
 
@@ -817,12 +766,13 @@ func (p *rpcPeer) initialize() {
 }
 
 // TestMCPOverPipes runs the built binary as an MCP client does: raw
-// pipes, a build whose step writes to both stdout and stderr, and nothing
-// on stdout but JSON-RPC.
+// pipes, nothing on stdout but JSON-RPC, and a build that runs in serve,
+// whose step's stdout and stderr both reach the job's log.
 func TestMCPOverPipes(t *testing.T) {
-	st := startStack(t)
+	t.Setenv("ANDROID_HOME", fakeSDK(t))
 	repo := buildRepo(t, `["sh", "-c", "echo step-says-stdout; echo step-says-stderr >&2"]`)
-	p := startMCPProcess(t, []string{"ANDROID_HOME=" + fakeSDK(t), "SLIPWAY_SERVER="}, "-server", st.apiURL())
+	st := startStack(t, repo)
+	p := startMCPProcess(t, []string{"SLIPWAY_SERVER="}, "-server", st.apiURL())
 	p.initialize()
 
 	var list struct {
@@ -842,7 +792,7 @@ func TestMCPOverPipes(t *testing.T) {
 	// A build this small can finish inside build's own wait; poll anyway.
 	for job := out.Job; ; {
 		res, out = p.tool("build_status", map[string]any{"job": job, "wait_seconds": 10})
-		if out.State != jobRunning {
+		if jobs.Final(out.State) {
 			break
 		}
 	}
@@ -879,11 +829,12 @@ func TestMCPOverPipes(t *testing.T) {
 	}
 }
 
-// However the session ends, it ends its builds, and promptly: an agent is
-// usually inside a build_status wait when its client goes away, and the
-// SDK's Run waits for calls in flight. SIGHUP is how a closing terminal
-// ends a client's MCP servers.
-func TestMCPSessionEndKillsTheBuild(t *testing.T) {
+// However the session ends, it ends promptly, and the build goes on in
+// serve: an agent is usually inside a build_status wait when its client
+// goes away, and the SDK's Run waits for calls in flight. SIGHUP is how a
+// closing terminal ends a client's MCP servers.
+func TestMCPSessionEndLeavesTheBuild(t *testing.T) {
+	t.Setenv("ANDROID_HOME", fakeSDK(t))
 	for _, c := range []struct {
 		name string
 		end  func(p *rpcPeer)
@@ -893,10 +844,10 @@ func TestMCPSessionEndKillsTheBuild(t *testing.T) {
 		{"SIGHUP", func(p *rpcPeer) { p.cmd.Process.Signal(syscall.SIGHUP) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			st := startStack(t)
 			pidFile := filepath.Join(t.TempDir(), "pid")
 			repo := buildRepo(t, sleepStep(pidFile, false))
-			p := startMCPProcess(t, []string{"ANDROID_HOME=" + fakeSDK(t), "SLIPWAY_SERVER="}, "-server", st.apiURL())
+			st := startStack(t, repo)
+			p := startMCPProcess(t, []string{"SLIPWAY_SERVER="}, "-server", st.apiURL())
 			p.initialize()
 			res, out := p.tool("build", map[string]any{"dir": repo, "verify": false})
 			if res.IsError || out.State != jobRunning {
@@ -916,6 +867,18 @@ func TestMCPSessionEndKillsTheBuild(t *testing.T) {
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatalf("slipway mcp still running 10s after %s, with a build_status call in flight", c.name)
+			}
+
+			api := newAPIClient(mustParse(t, st.apiURL()))
+			var info jobs.Info
+			if err := api.get(context.Background(), "/api/jobs/"+out.Job, &info); err != nil || info.State != jobRunning {
+				t.Errorf("the job after the session ended: %+v %v", info, err)
+			}
+			if err := syscall.Kill(pid, 0); err != nil {
+				t.Errorf("the build's step after the session ended: %v", err)
+			}
+			if err := api.send(context.Background(), http.MethodDelete, "/api/jobs/"+out.Job+"?wait=10", &info); err != nil || info.State != jobCanceled {
+				t.Errorf("cancel: %+v %v", info, err)
 			}
 			waitGone(t, pid, 5*time.Second)
 		})
