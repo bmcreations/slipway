@@ -4,7 +4,7 @@
 // The helpers above the page code are pure and exported for
 // web/run-tests.mjs.
 
-import { api, el, apiPath, relTime, buildTitle, platformName } from './app.js';
+import { api as rawApi, el, apiPath, relTime, buildTitle, platformName } from './app.js';
 
 const JOB_RE = /^j[a-z2-7]{16}$/;
 const KEY_RE = /^[a-z2-7]{26}$/;
@@ -15,6 +15,12 @@ const MAX_RECENT = 20;
 
 export function isFinal(state) {
   return FINAL.has(state);
+}
+
+// keyGone is whether an answer is slipway's unknown-key 404, an HTML page,
+// rather than an API 404, which is JSON: the page's key was replaced.
+export function keyGone(status, contentType) {
+  return status === 404 && !String(contentType || '').includes('json');
 }
 
 // jobParams reads ?job=<id>&build=<key>, dropping values that are not a
@@ -166,10 +172,40 @@ let projects = [];
 // current is the job on screen: { id, buildKey, info, lines, es, timer }.
 let current = null;
 let swReg = null;
+let recentTimer = 0;
+// gone is set once the key is replaced; the page then stops asking, since
+// every request with an unknown key counts against this phone's address.
+let gone = false;
 
 function setError(msg) {
+  if (gone) return;
   $('error').textContent = msg || '';
   $('error').hidden = !msg;
+}
+
+// api is app.js's api, stopping the page when the key was replaced.
+async function api(path, opts) {
+  try {
+    return await rawApi(path, opts);
+  } catch (e) {
+    if (keyGone(e.status, e.contentType)) linkGone();
+    throw e;
+  }
+}
+
+function linkGone() {
+  if (gone) return;
+  clearInterval(recentTimer);
+  if (current) {
+    current.es?.close();
+    current.es = null;
+    clearInterval(current.timer);
+  }
+  for (const id of ['start', 'job', 'notify', 'recent']) $(id).hidden = true;
+  $('error').textContent =
+    'This link was replaced on the Mac. Run slipway remote link there for the new one, and add it to your Home Screen again.';
+  $('error').hidden = false;
+  gone = true;
 }
 
 function selectedProject() {
@@ -320,6 +356,10 @@ async function loadJob(c) {
     return;
   }
   if (c !== current) return;
+  if (keyGone(res.status, res.headers.get('content-type'))) {
+    linkGone();
+    return;
+  }
   if (res.status === 404) {
     jobGone(c);
     return;
@@ -384,7 +424,7 @@ function stream(c) {
     // A dropped connection reconnects by itself; a refused one does not.
     if (es.readyState === EventSource.CLOSED) {
       c.es = null;
-      setTimeout(() => c === current && !c.es && loadJob(c), 3000);
+      setTimeout(() => c === current && !c.es && !gone && loadJob(c), 3000);
     }
   });
 }
@@ -495,6 +535,7 @@ function recentRow(j) {
 }
 
 async function refreshRecent() {
+  if (gone) return;
   let res;
   try {
     res = await api('api/jobs');
@@ -631,7 +672,7 @@ async function start() {
   window.addEventListener('popstate', route);
   // iOS drops the stream while the app is in the background.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
+    if (document.hidden || gone) return;
     refreshRecent();
     if (current && !isFinal(current.info.state)) loadJob(current);
   });
@@ -658,7 +699,7 @@ async function start() {
   loadRefs();
   route();
   refreshRecent();
-  setInterval(() => !document.hidden && refreshRecent(), RECENT_MS);
+  recentTimer = setInterval(() => !document.hidden && refreshRecent(), RECENT_MS);
   setupNotify();
 }
 

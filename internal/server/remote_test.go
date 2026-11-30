@@ -102,6 +102,14 @@ func TestRemoteWrongKey(t *testing.T) {
 		if w.Code != 404 || w.Body.String() != nothing.Body.String() || w.Header().Get("Location") != "" {
 			t.Errorf("%s: %d loc=%q\n%s", p, w.Code, w.Header().Get("Location"), w.Body)
 		}
+		// remote.js reads an HTML 404 as "the key was replaced" and stops.
+		if ct := w.Header().Get("Content-Type"); strings.Contains(ct, "json") {
+			t.Errorf("%s: Content-Type %q, want the HTML error page", p, ct)
+		}
+	}
+	// A job the right key asks for and serve doesn't keep is a JSON 404.
+	if w := e.openRaw(httptest.NewRequest(http.MethodGet, e.page()+"api/jobs/jaaaaaaaaaaaaaaaa", nil), "192.0.2.93"); w.Code != 404 || !strings.Contains(w.Header().Get("Content-Type"), "json") {
+		t.Errorf("unknown job: %d %q", w.Code, w.Header().Get("Content-Type"))
 	}
 	// A wrong key's POST is the same 404, before any check of its headers.
 	w := e.openRaw(httptest.NewRequest(http.MethodPost, "/c/"+wrong+"/api/jobs", strings.NewReader(`{"project":"example"}`)), "192.0.2.90")

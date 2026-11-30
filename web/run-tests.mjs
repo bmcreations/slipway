@@ -8,7 +8,7 @@ import {
 } from './app.js';
 import {
   jobParams, b64urlBytes, sameBytes, clock, stateText, shortState, jobStateClass, jobTitle, jobSource,
-  refChoices, installPagePath, pushSupport,
+  refChoices, installPagePath, pushSupport, keyGone,
 } from './remote.js';
 
 test('humanBytes', () => {
@@ -131,6 +131,14 @@ test('installPagePath only takes a build key', () => {
   assert.equal(installPagePath('abcdefghijklmnopqrstuvwxyz'), '/i/abcdefghijklmnopqrstuvwxyz/');
   assert.equal(installPagePath('../../api'), '');
   assert.equal(installPagePath(undefined), '');
+});
+
+test('keyGone tells a replaced key from a job slipway no longer keeps', () => {
+  assert.equal(keyGone(404, 'text/html; charset=utf-8'), true);
+  assert.equal(keyGone(404, ''), true);
+  assert.equal(keyGone(404, 'application/json'), false);
+  assert.equal(keyGone(403, 'text/html'), false);
+  assert.equal(keyGone(200, 'text/html'), false);
 });
 
 test('pushSupport sends iOS Safari tabs to the home screen', () => {

@@ -93,7 +93,10 @@ export async function api(path, opts = {}) {
       const j = await res.json();
       if (j && j.error) msg = j.error;
     } catch {}
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    err.contentType = res.headers.get('content-type') || '';
+    throw err;
   }
   const ct = res.headers.get('content-type') || '';
   return ct.includes('json') ? res.json() : res.text();
