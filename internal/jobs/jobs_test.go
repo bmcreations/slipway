@@ -554,3 +554,64 @@ func TestWorktreeCopyStaysInTheWorktree(t *testing.T) {
 	}
 	f.noStart(t)
 }
+
+// OnFinish hears of every job that ran, once, with how it ended, even when
+// keep drops the job at once; a queued job canceled before it ran is not
+// news. The hook may call back into the runner.
+func TestOnFinish(t *testing.T) {
+	f := newFake()
+	p := project(t)
+	heard := make(chan Info, 8)
+	dir := t.TempDir()
+	var r *Runner
+	r, err := New(Config{
+		Projects: []string{p}, LogDir: filepath.Join(dir, "logs"), WorktreeDir: filepath.Join(dir, "wt"),
+		Builder: f, Keep: 1,
+		OnFinish: func(i Info) {
+			r.List() // would deadlock if called under the runner's lock
+			heard <- i
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Shutdown)
+	next := func() Info {
+		t.Helper()
+		select {
+		case i := <-heard:
+			return i
+		case <-time.After(10 * time.Second):
+			t.Fatal("OnFinish not called")
+			return Info{}
+		}
+	}
+
+	ok, _ := r.Submit(Request{Project: p})
+	f.nextStart(t)
+	queued, _ := r.Submit(Request{Project: p})
+	r.Cancel(queued.ID)
+	f.release <- answer{raw: json.RawMessage(`{"id": "b1"}`)}
+	if i := next(); i.ID != ok.ID || i.State != Succeeded || string(i.Result) != `{"id": "b1"}` || i.Ended == nil {
+		t.Errorf("succeeded: %+v", i)
+	}
+
+	bad, _ := r.Submit(Request{Project: p})
+	f.nextStart(t)
+	f.release <- answer{err: errors.New("exit status 65")}
+	if i := next(); i.ID != bad.ID || i.State != Failed || !strings.HasPrefix(i.Error, "exit status 65") {
+		t.Errorf("failed: %+v", i)
+	}
+
+	stopped, _ := r.Submit(Request{Project: p})
+	f.nextStart(t)
+	r.Cancel(stopped.ID)
+	if i := next(); i.ID != stopped.ID || i.State != Canceled {
+		t.Errorf("canceled: %+v", i)
+	}
+	select {
+	case i := <-heard:
+		t.Errorf("heard of %+v too", i)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
