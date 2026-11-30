@@ -159,7 +159,7 @@ func (kf *KeyFile) Key() (string, error) {
 		return kf.key, nil
 	}
 	k := NewKey()
-	if err := writeFileAtomic(kf.path, []byte(k+"\n")); err != nil {
+	if err := WriteFileAtomic(kf.path, []byte(k+"\n")); err != nil {
 		return "", err
 	}
 	kf.key = k
@@ -171,7 +171,7 @@ func (kf *KeyFile) Rekey() (string, error) {
 	kf.mu.Lock()
 	defer kf.mu.Unlock()
 	k := NewKey()
-	if err := writeFileAtomic(kf.path, []byte(k+"\n")); err != nil {
+	if err := WriteFileAtomic(kf.path, []byte(k+"\n")); err != nil {
 		return "", err
 	}
 	kf.key = k
@@ -192,12 +192,12 @@ func (pk *ProjectKeys) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(pk.path, raw)
+	return WriteFileAtomic(pk.path, raw)
 }
 
-// writeFileAtomic writes data to path through a temp file and a rename,
+// WriteFileAtomic writes data to path through a temp file and a rename,
 // 0600, so a crash leaves the old file or the new one.
-func writeFileAtomic(path string, data []byte) error {
+func WriteFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
