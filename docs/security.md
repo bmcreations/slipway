@@ -95,8 +95,10 @@ serve's environment. What limits it:
 - **Refs build in a throwaway worktree.** A job with a `ref` checks the commit
   out, detached, in its own worktree under serve's `-worktrees` directory,
   and removes it when the job ends. The repository's own working tree and
-  branch are never touched. Files git doesn't track, such as
-  `local.properties` or a signing file, are not in that worktree.
+  branch are never touched. Files git doesn't track are not in that
+  worktree unless `.slipway.json` lists them under `worktree.copy`; serve
+  copies those from the `-project` directory, refuses a path that leaves
+  it, and won't write through a symlink out of the worktree.
 - **The same reach as the API.** The job routes sit behind the loopback,
   `Host` and `X-Slipway-Request` checks above, so a process on the Mac can
   start a build of a listed repository, and so can anyone who holds loupe's

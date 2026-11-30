@@ -39,6 +39,7 @@ Unknown fields are refused, so a typo fails before anything builds.
 | `label` | | A display name, at most 80 characters. |
 | `server` | | The slipway API to upload to. Default: `SLIPWAY_SERVER`, then `http://127.0.0.1:18470`. Plain `http` only to a loopback address; another machine needs `https`. |
 | `ios`, `android` | at least one | A recipe per platform. |
+| `worktree` | | What a serve job with a `ref` needs beyond what git checks out. See [`worktree`](#worktree). |
 
 ## `ios`
 
@@ -146,3 +147,25 @@ The project file isn't changed. The number goes to `xcodebuild` as
 
 slipway reads the package name, version name and version code from the APK
 with `aapt2 dump badging`, from the Android SDK's newest build-tools.
+
+## `worktree`
+
+A serve job with a `ref` builds in a fresh worktree, which holds only what
+git tracks. A build that needs an ignored file, such as `local.properties` or
+a secrets `.xcconfig`, lists it here:
+
+```json
+"worktree": {"copy": ["Configurations/secrets.local.xcconfig"]}
+```
+
+| Field | | |
+| --- | --- | --- |
+| `copy` | | Up to 64 files or directories, relative to the directory holding `.slipway.json`. Each must stay inside that directory and can't be under `.git`. |
+
+serve reads the list from the `.slipway.json` in the `-project` directory,
+not from the commit, so it applies to every ref, older ones included. Each
+path is copied from that directory into the same place in the worktree,
+keeping file modes. A file the commit already has is left as committed, a
+path that doesn't exist is logged and skipped, and symlinks inside a copied
+directory are skipped. A copy that would land outside the worktree, through
+a symlink in the commit, fails the job.

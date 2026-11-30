@@ -451,3 +451,106 @@ func TestNewClearsOnlyJobWorktrees(t *testing.T) {
 		}
 	}
 }
+
+// worktree.copy brings the files it lists from the caller's project into
+// a ref's worktree: the list comes from the caller's .slipway.json, so an
+// older commit that lacks it still gets the files; what the commit has
+// is kept; a missing file is only logged.
+func TestWorktreeCopy(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	app := filepath.Join(repo, "apps", "phone")
+	os.MkdirAll(app, 0o755)
+	const plain = `{"version": 1, "name": "example", "android": {"steps": [["true"]], "apk": "app.apk"}}`
+	os.WriteFile(filepath.Join(app, builds.ConfigFile), []byte(plain), 0o644)
+	os.WriteFile(filepath.Join(app, ".gitignore"), []byte("secrets.xcconfig\nconf/\n"), 0o644)
+	os.WriteFile(filepath.Join(app, "tracked.txt"), []byte("committed\n"), 0o644)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "one")
+	git(t, repo, "tag", "v1")
+	// The caller's tree lists the copies; v1 does not.
+	os.WriteFile(filepath.Join(app, builds.ConfigFile), []byte(`{"version": 1, "name": "example", "android": {"steps": [["true"]], "apk": "app.apk"},
+		"worktree": {"copy": ["secrets.xcconfig", "conf", "tracked.txt", "missing.txt"]}}`), 0o644)
+	os.WriteFile(filepath.Join(app, "secrets.xcconfig"), []byte("API_KEY = 1\n"), 0o600)
+	os.MkdirAll(filepath.Join(app, "conf", "nested"), 0o755)
+	os.WriteFile(filepath.Join(app, "conf", "nested", "a.txt"), []byte("a\n"), 0o644)
+	os.Symlink("/etc/hosts", filepath.Join(app, "conf", "link"))
+	os.WriteFile(filepath.Join(app, "tracked.txt"), []byte("dirty\n"), 0o644)
+
+	appCanon, _ := filepath.EvalSymlinks(app)
+	f := newFake()
+	r := newRunner(t, f, 0, appCanon)
+	j, err := r.Submit(Request{Project: app, Ref: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.nextStart(t)
+	if b, _ := os.ReadFile(filepath.Join(s.Dir, "secrets.xcconfig")); string(b) != "API_KEY = 1\n" {
+		t.Errorf("secrets.xcconfig is %q", b)
+	}
+	if fi, err := os.Stat(filepath.Join(s.Dir, "secrets.xcconfig")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("secrets.xcconfig mode %v, %v; want 0600", fi.Mode(), err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.Dir, "conf", "nested", "a.txt")); string(b) != "a\n" {
+		t.Errorf("conf/nested/a.txt is %q", b)
+	}
+	if _, err := os.Lstat(filepath.Join(s.Dir, "conf", "link")); !os.IsNotExist(err) {
+		t.Errorf("a symlink was copied: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.Dir, "tracked.txt")); string(b) != "committed\n" {
+		t.Errorf("tracked.txt is %q, want the committed one", b)
+	}
+	f.release <- answer{raw: json.RawMessage(`{}`)}
+	if info := waitFinal(t, r, j.ID); info.State != Succeeded {
+		t.Fatalf("job %s: %s", info.State, info.Error)
+	}
+	lp, _ := r.LogPath(j.ID)
+	log, _ := os.ReadFile(lp)
+	for _, want := range []string{"copy secrets.xcconfig", "missing.txt is not in", "tracked.txt: the commit has it"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+}
+
+// A commit whose tree has a symlink out of the repository where a copy
+// would land fails the job rather than write through it.
+func TestWorktreeCopyStaysInTheWorktree(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	outside := t.TempDir()
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, builds.ConfigFile), []byte(`{"version": 1, "name": "example", "android": {"steps": [["true"]], "apk": "app.apk"},
+		"worktree": {"copy": ["out/secret"]}}`), 0o644)
+	os.Symlink(outside, filepath.Join(repo, "out"))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "link")
+	git(t, repo, "tag", "v1")
+	// The caller's tree has out as a directory holding the file.
+	git(t, repo, "rm", "-q", "out")
+	os.MkdirAll(filepath.Join(repo, "out"), 0o755)
+	os.WriteFile(filepath.Join(repo, "out", "secret"), []byte("s\n"), 0o644)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "dir")
+
+	canon, _ := filepath.EvalSymlinks(repo)
+	f := newFake()
+	r := newRunner(t, f, 0, canon)
+	j, err := r.Submit(Request{Project: repo, Ref: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := waitFinal(t, r, j.ID)
+	if info.State != Failed || !strings.Contains(info.Error, "worktree.copy out/secret") {
+		t.Errorf("job %s: %q", info.State, info.Error)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("wrote outside the worktree: %v", entries)
+	}
+	f.noStart(t)
+}

@@ -50,8 +50,9 @@ func (r *Runner) resolve(ctx context.Context, project, ref string) (string, erro
 
 // checkout adds a worktree at j's commit, detached, and answers it, the
 // project's place in it, and a func that removes it. The caller's
-// working tree is never touched. The worktree holds only what is
-// committed: untracked files such as local.properties are not in it.
+// working tree is never touched. The worktree holds what is committed,
+// plus what the project's worktree.copy lists (copy.go): other untracked
+// files, such as local.properties, are not in it.
 func (r *Runner) checkout(ctx context.Context, j *job, log io.Writer) (wt, rel string, cleanup func(), err error) {
 	top, err := r.gitTop(ctx, j.project)
 	if err != nil {
@@ -78,6 +79,10 @@ func (r *Runner) checkout(ctx context.Context, j *job, log io.Writer) (wt, rel s
 		}
 		os.RemoveAll(wt)
 		_, _ = r.gitOut(ctx, top, "worktree", "prune")
+	}
+	if err := copyUntracked(j.project, wt, rel, log); err != nil {
+		cleanup()
+		return "", "", nil, err
 	}
 	return wt, rel, cleanup, nil
 }

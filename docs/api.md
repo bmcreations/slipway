@@ -133,10 +133,11 @@ serve runs on, with serve's environment, and uploads to that serve. With no
 | `configuration` | iOS only: an Xcode configuration to build instead of the recipe's. An Android recipe names its variant in its own steps. |
 | `verify` | Fetch the install link the way a phone would after the upload. Default `true`. |
 
-Any other field is refused. A job with a `ref` builds only what git tracks:
-files such as `local.properties` or a signing file that the repository
-ignores are not in the worktree, and the build sees a detached checkout, so
-its `branch` is empty.
+Any other field is refused. A job with a `ref` builds what git tracks plus
+the files `.slipway.json` lists under
+[`worktree.copy`](config.md#worktree): other files the repository ignores,
+such as `local.properties` or a signing file, are not in the worktree. The
+build sees a detached checkout, so its `branch` is empty.
 
 The answer is the job, with `Location: /api/jobs/{id}`:
 

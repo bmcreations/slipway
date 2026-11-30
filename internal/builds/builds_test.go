@@ -168,6 +168,11 @@ func TestRepoConfigValidate(t *testing.T) {
 		"bad server":          func(c *RepoConfig) { c.Server = "127.0.0.1:18470" },
 		"no platform":         func(c *RepoConfig) { c.IOS, c.Android = nil, nil },
 		"android no apk":      func(c *RepoConfig) { c.Android.APK = "" },
+		"copy parent":         func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{"../secrets"}} },
+		"copy absolute":       func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{"/etc/hosts"}} },
+		"copy unclean":        func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{"a/../b"}} },
+		"copy dot":            func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{"."}} },
+		"copy git":            func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{".git/config"}} },
 		"scheme without project": func(c *RepoConfig) {
 			c.IOS.Steps = nil
 			c.IOS.App = ""
@@ -182,6 +187,14 @@ func TestRepoConfigValidate(t *testing.T) {
 				t.Fatalf("%s: accepted", name)
 			}
 		})
+	}
+}
+
+func TestWorktreeCopyAcceptsNestedPaths(t *testing.T) {
+	c := validRepoConfig()
+	c.Worktree = &WorktreeConfig{Copy: []string{"local.properties", "Configurations/secrets.local.xcconfig", ".env"}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 
