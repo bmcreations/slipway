@@ -29,6 +29,7 @@ func init() {
 		"serve":   {"serve the build API on loopback and install links over TLS", runServe},
 		"build":   {"build this repository's app, upload it and check its link", runBuild},
 		"mcp":     {"serve slipway's tools to an MCP client over stdio", runMCP},
+		"remote":  {"print or replace the remote build page's link", runRemote},
 		"version": {"print the version", runVersion},
 		"help":    {"show this help", runHelp},
 	}

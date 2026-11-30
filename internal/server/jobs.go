@@ -78,7 +78,7 @@ func (s *Server) serveJobs(w http.ResponseWriter, r *http.Request, rest string) 
 		writeJSON(w, http.StatusOK, info)
 	case "events":
 		if allow(w, r, http.MethodGet) {
-			s.streamJob(w, r, id)
+			s.streamJob(w, r, id, func(info jobs.Info) any { return info })
 		}
 	default:
 		writeError(w, http.StatusNotFound, "no route %s", r.URL.Path)
@@ -137,8 +137,8 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 // the job from its start. A "state" event carries the job each time its
 // state changes, a "log" event carries one line of its log, and one
 // "done" event carries the finished job, with its build and links, before
-// the stream closes.
-func (s *Server) streamJob(w http.ResponseWriter, r *http.Request, id string) {
+// the stream closes. view is what a job event carries for a job.
+func (s *Server) streamJob(w http.ResponseWriter, r *http.Request, id string, view func(jobs.Info) any) {
 	path, ok := s.jobs.LogPath(id)
 	if !ok {
 		noJob(w, id)
@@ -202,13 +202,13 @@ func (s *Server) streamJob(w http.ResponseWriter, r *http.Request, id string) {
 		if jobs.Final(info.State) {
 			// The build has returned: its log is whole.
 			readLog(true)
-			ev.sendJSON("done", info)
+			ev.sendJSON("done", view(info))
 			_ = rc.Flush()
 			return
 		}
 		// The state goes first, so a client knows the job before its log.
 		if first || info.State != last.State || info.Canceling != last.Canceling {
-			ev.sendJSON("state", info)
+			ev.sendJSON("state", view(info))
 			last = info
 		}
 		readLog(false)

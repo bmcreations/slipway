@@ -29,9 +29,10 @@ import (
 var PushHosts = []string{
 	"push.apple.com",            // Safari and iOS home-screen web apps
 	"fcm.googleapis.com",        // Chrome and other Chromium browsers
+	"jmt17.google.com",          // Chrome Beta, Dev and Canary
 	"android.googleapis.com",    // older Chrome subscriptions
 	"push.services.mozilla.com", // Firefox
-	"notify.windows.com",        // Edge
+	"notify.windows.com",        // Edge on Windows
 }
 
 const (
