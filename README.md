@@ -13,11 +13,16 @@ a `manifest.plist` and serves a folder over HTTPS until someone stops it.
   install link the way a phone would before it prints the link and a QR code.
 - **`slipway serve`** stores the builds and serves two listeners. The API and
   the Builds page are on loopback. The install links are on your tailnet, over
-  HTTPS with the tailnet certificate, and that listener serves nothing else.
+  HTTPS with the tailnet certificate, and that listener serves nothing else
+  but the build page.
 - **Build jobs**: `slipway serve` also runs `slipway build` as a job for the
   repositories you list with `-project`, queued one at a time per repository,
   with its progress as an event stream and the install link at the end. Other
   tools start builds through this API.
+- **The build page** is a keyed page on the tailnet listener that a phone can
+  add to its Home Screen. From it you pick a project and a branch, start a
+  build, follow it, and install the result. When a job ends, serve can send a
+  Web Push to the phone, publish to an ntfy topic, or both.
 - **The Builds page** lists each project's builds with their branch, commit,
   version and signing. From it you can copy a link, show its QR code, read the
   build log, pin a build so it is never pruned, or delete it. It also shows a
@@ -83,14 +88,15 @@ phone on the same tailnet.
 - [Installing on a phone](docs/installing.md): what an iPhone and an Android
   phone need.
 - [HTTP API](docs/api.md): the routes the page and the CLI use, build jobs,
-  and the status feed.
+  the build page's routes, and the status feed.
+- [Building from a phone](docs/remote.md): the build page, Web Push and ntfy.
 - [loupe](docs/loupe.md): registering as an extension, and installing on a
   device loupe drives.
 - [MCP server](docs/mcp.md): registering `slipway mcp` with a client, its
   tools, and builds as jobs.
 - [The `/install` skill](docs/skill.md).
-- [Security](docs/security.md): what an install link grants, and what the
-  loopback API trusts.
+- [Security](docs/security.md): what an install link and the build page's
+  link grant, and what the loopback API trusts.
 
 ## License
 
