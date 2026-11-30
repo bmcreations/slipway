@@ -78,7 +78,7 @@ func (s *Server) serveJobs(w http.ResponseWriter, r *http.Request, rest string) 
 		writeJSON(w, http.StatusOK, info)
 	case "events":
 		if allow(w, r, http.MethodGet) {
-			s.streamJob(w, r, id, func(info jobs.Info) any { return info })
+			s.streamJob(w, r, id, func(info jobs.Info) any { return info }, nil)
 		}
 	default:
 		writeError(w, http.StatusNotFound, "no route %s", r.URL.Path)
@@ -137,8 +137,9 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 // the job from its start. A "state" event carries the job each time its
 // state changes, a "log" event carries one line of its log, and one
 // "done" event carries the finished job, with its build and links, before
-// the stream closes. view is what a job event carries for a job.
-func (s *Server) streamJob(w http.ResponseWriter, r *http.Request, id string, view func(jobs.Info) any) {
+// the stream closes. view is what a job event carries for a job, and line,
+// if not nil, rewrites each log line before it is sent.
+func (s *Server) streamJob(w http.ResponseWriter, r *http.Request, id string, view func(jobs.Info) any, line func(string) string) {
 	path, ok := s.jobs.LogPath(id)
 	if !ok {
 		noJob(w, id)
@@ -162,6 +163,13 @@ func (s *Server) streamJob(w http.ResponseWriter, r *http.Request, id string, vi
 	_ = rc.SetWriteDeadline(time.Time{})
 
 	ev := &eventWriter{w: w}
+	sendLine := func(b []byte) {
+		l := logLine(b)
+		if line != nil {
+			l = line(l)
+		}
+		ev.send("log", l)
+	}
 	var pending []byte
 	buf := make([]byte, 32<<10)
 	// readLog sends every whole line written since the last call; at the
@@ -178,12 +186,12 @@ func (s *Server) streamJob(w http.ResponseWriter, r *http.Request, id string, vi
 			i := bytes.IndexByte(pending, '\n')
 			if i < 0 {
 				if len(pending) > maxEventLine || (final && len(pending) > 0) {
-					ev.send("log", logLine(pending))
+					sendLine(pending)
 					pending = pending[:0]
 				}
 				return
 			}
-			ev.send("log", logLine(pending[:i]))
+			sendLine(pending[:i])
 			pending = pending[i+1:]
 		}
 	}

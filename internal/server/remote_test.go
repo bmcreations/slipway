@@ -467,3 +467,16 @@ func TestRemoteRefsAndFetch(t *testing.T) {
 		t.Errorf("fetch while off: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestMaskHome(t *testing.T) {
+	t.Setenv("HOME", "/Users/someone")
+	for in, want := range map[string]string{
+		"==> check out main in /Users/someone/dev/app/.wt": "==> check out main in ~/dev/app/.wt",
+		"/Users/someonex/file":                             "/Users/someonex/file",
+		"no paths here":                                    "no paths here",
+	} {
+		if got := maskHome(in); got != want {
+			t.Errorf("maskHome(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

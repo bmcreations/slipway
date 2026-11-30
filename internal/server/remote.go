@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -156,6 +157,18 @@ type RemoteJobRequest struct {
 	Platform string `json:"platform,omitempty"`
 }
 
+// maskHome writes the home directory as ~ in a log line or tail the page
+// shows, so the log names fewer of the Mac's paths. The rest of the log
+// reaches the page as it is.
+func maskHome(s string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || len(home) < 2 {
+		return s
+	}
+	home = strings.TrimRight(home, "/")
+	return strings.ReplaceAll(s, home+"/", "~/")
+}
+
 // remoteJob is info as the page sees it.
 func (s *Server) remoteJob(info jobs.Info, withLog bool) RemoteJob {
 	j := RemoteJob{
@@ -165,7 +178,7 @@ func (s *Server) remoteJob(info jobs.Info, withLog bool) RemoteJob {
 		Canceling: info.Canceling, Error: info.Error,
 	}
 	if withLog {
-		j.LogTail = info.LogTail
+		j.LogTail = maskHome(info.LogTail)
 	}
 	var res struct {
 		Key string `json:"key"`
@@ -411,7 +424,7 @@ func (s *Server) serveRemoteJobs(w http.ResponseWriter, r *http.Request, rest st
 		writeJSON(w, http.StatusOK, s.remoteJob(info, true))
 	case "events":
 		if allow(w, r, http.MethodGet) {
-			s.streamJob(w, r, id, func(info jobs.Info) any { return s.remoteJob(info, false) })
+			s.streamJob(w, r, id, func(info jobs.Info) any { return s.remoteJob(info, false) }, maskHome)
 		}
 	default:
 		writeError(w, http.StatusNotFound, "no route")
