@@ -446,6 +446,8 @@ function renderJob() {
   if (page) $('job-page').href = page;
   $('job-cancel-row').hidden = !running || !!j.canceling;
   $('job-log-row').hidden = !j.state;
+  // A home-screen app has no back button, so this is the way to the form.
+  $('job-new-row').hidden = false;
 
   clearInterval(c.timer);
   c.timer = 0;
