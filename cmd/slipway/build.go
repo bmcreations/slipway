@@ -60,9 +60,9 @@ type buildOptions struct {
 	verbose, noVerify, json bool
 }
 
-// runBuild is `slipway build`. It runs the recipe here, not in the server:
-// a server that ran builds would sign with launchd's environment, and
-// anyone who could reach it could run code from a path they named.
+// runBuild is `slipway build`: it runs the recipe in this process's
+// environment and uploads the result. slipway serve's build jobs run this
+// same command, with serve's environment, for the projects it lists.
 func runBuild(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	o, err := parseBuildFlags(args, stderr)
 	if err != nil {

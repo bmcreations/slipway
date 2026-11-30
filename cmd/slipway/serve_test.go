@@ -217,7 +217,7 @@ func TestServeEndToEnd(t *testing.T) {
 
 	o := serveOptions{
 		addr: "127.0.0.1:0", publicURL: "https://mac.example.ts.net:18471", publicAddr: "127.0.0.1:0",
-		cert: certPath, key: keyPath, data: filepath.Join(dir, "data"), keep: 3, maxUpload: 1 << 20,
+		cert: certPath, key: keyPath, data: filepath.Join(dir, "data"), worktrees: filepath.Join(dir, "wt"), keep: 3, maxUpload: 1 << 20,
 		loupe: loupe.URL, loupeTokenFile: tokenPath, loupeTokenExplicit: true,
 	}
 	pr, pw := io.Pipe()

@@ -21,9 +21,10 @@ recipe has only one.
 | `-o path` | Also copy the uploaded IPA or APK to `path`. |
 
 The build runs in your shell, with your environment and keychain, so it signs
-the way Xcode does when you build by hand. A server that ran builds would sign
-with launchd's environment instead, and anyone who could reach it could run
-code from a path they named.
+the way Xcode does when you build by hand. `slipway serve` can also run this
+command as a job (see [api.md](api.md#build-jobs)); a job runs with serve's
+environment instead, and only for the repositories serve was started with
+`-project` for.
 
 ## What it does
 

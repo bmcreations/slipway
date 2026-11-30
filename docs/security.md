@@ -37,7 +37,8 @@ The listener answers only `GET` and `HEAD` under `/i/`. Every other path is a
 ## The loopback API
 
 The API listener (`127.0.0.1:18470`) has no token, so any process running on
-the Mac can list builds, read their keys, upload or delete. That is the same
+the Mac can list builds, read their keys, upload or delete, and start a build
+of any repository serve was started with `-project` for. That is the same
 reach as any process that can read your files, which already includes the
 keys. The listener refuses to bind a non-loopback address.
 
@@ -75,14 +76,36 @@ nothing slipway serves contains it.
 
 ## Builds
 
-`slipway build` runs `.slipway.json`'s commands in your shell, as you. The
-server never runs a command. Review a `.slipway.json` change as you would a
-Makefile change.
+`slipway build` runs `.slipway.json`'s commands in your shell, as you. Review
+a `.slipway.json` change as you would a Makefile change.
 
-`slipway mcp` runs `slipway build` for the directory a client names, so an MCP
-client that can call `build` can run any `.slipway.json` on the Mac, as you.
-That is the reach of an agent that can already run a shell command, but a
-client set to approve every tool will start builds without asking.
+`slipway serve` runs `slipway build` too, as a job, when `POST /api/jobs` asks
+(see [api.md](api.md#build-jobs)). It runs as the user serve runs as, with
+serve's environment. What limits it:
+
+- **Only listed repositories.** A job names a project, and serve builds it
+  only if that directory is one it was started with `-project` for. Both
+  sides are compared after resolving symlinks, as whole paths, never by
+  prefix. With no `-project`, every job is refused. A request can't name a
+  config file, a command or an upload server: each job uploads to the serve
+  that ran it, whatever the repository's `server` says.
+- **Checked inputs.** `ref` must name a commit (`git rev-parse --verify`) and
+  can't start with `-`; `configuration` must look like an Xcode configuration
+  name; an unknown field in the request is refused.
+- **Refs build in a throwaway worktree.** A job with a `ref` checks the commit
+  out, detached, in its own worktree under serve's `-worktrees` directory,
+  and removes it when the job ends. The repository's own working tree and
+  branch are never touched. Files git doesn't track, such as
+  `local.properties` or a signing file, are not in that worktree.
+- **The same reach as the API.** The job routes sit behind the loopback,
+  `Host` and `X-Slipway-Request` checks above, so a process on the Mac can
+  start a build of a listed repository, and so can anyone who holds loupe's
+  token when loupe proxies slipway's API. A listed repository's
+  `.slipway.json` is code serve will run.
+
+`slipway mcp`'s build tools call that job API, so an MCP client that can call
+`build` can build any listed repository. A client set to approve every tool
+will start builds without asking.
 
 The server checks each upload before keeping it: an IPA must be a zip holding
 `Payload/<name>.app/Info.plist` and no AppleDouble (`._`) files, an APK a zip

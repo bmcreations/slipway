@@ -1,10 +1,11 @@
 # Running the server
 
-`slipway serve` stores builds and answers on two listeners:
+`slipway serve` stores builds, runs build jobs for the repositories it lists,
+and answers on two listeners:
 
 | Listener | Default | Serves | Who reaches it |
 | --- | --- | --- | --- |
-| API | `http://127.0.0.1:18470` | the Builds page, `/api/...` | processes on this Mac, and loupe's proxy |
+| API | `http://127.0.0.1:18470` | the Builds page, `/api/...`, build jobs | processes on this Mac, and loupe's proxy |
 | Install links | the address of `-public-url` | `/i/...` only | phones on the tailnet |
 
 The API listener has no token. It refuses any address that isn't loopback, and
@@ -21,7 +22,9 @@ install without signing in to anything.
 | `-public-url` | required | The HTTPS origin install links are built on, e.g. `https://mac.example.ts.net:18471`. Every link and QR code uses it; slipway never builds a link from a request's `Host`. |
 | `-public-addr` | the host of `-public-url`, resolved, with its port | Where the install listener binds. Resolving the tailnet name binds the tailnet address only, not every interface. |
 | `-cert`, `-key` | required | The certificate and key for `-public-url`'s host. Read in place at startup; never copied. |
-| `-data` | `~/Library/Application Support/slipway` | Holds `builds/`, `keys.json` and `status/`. Created 0700. |
+| `-data` | `~/Library/Application Support/slipway` | Holds `builds/`, `keys.json`, `status/` and `jobs/`. Created 0700. |
+| `-project` | none | A directory holding a `.slipway.json` that build jobs may build. Repeat it for each repository. With none, every job is refused. See [api.md](api.md#build-jobs). |
+| `-worktrees` | `~/Library/Caches/slipway/worktrees` | Where a job with a `ref` checks its commit out. Each job's worktree is removed when it ends; ones left by a crash are removed at the next start. |
 | `-keep` | `10` | Builds kept per project and platform. Pinned builds aren't counted. |
 | `-max-upload` | 2 GiB | Largest IPA or APK an upload may carry. |
 | `-loupe` | `https://localhost:18456` | The loupe to register with. `""` turns registration off. |
@@ -62,7 +65,13 @@ A LaunchAgent keeps it running. Save this as
     <string>-public-url</string><string>https://mac.example.ts.net:18471</string>
     <string>-cert</string><string>/Users/you/.config/slipway/mac.example.ts.net.crt</string>
     <string>-key</string><string>/Users/you/.config/slipway/mac.example.ts.net.key</string>
+    <string>-project</string><string>/Users/you/dev/myapp</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>ANDROID_HOME</key><string>/Users/you/Library/Android/sdk</string>
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardErrorPath</key><string>/Users/you/Library/Logs/slipway.log</string>
@@ -76,6 +85,10 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.bmcreations.slipway.
 
 If the tailnet address isn't up yet when launchd starts slipway, the install
 listener fails to bind, slipway exits, and `KeepAlive` starts it again.
+
+Build jobs run with serve's environment, and launchd's `PATH` lacks Homebrew
+and the Android SDK. `EnvironmentVariables` gives a build what your shell
+would; leave it out if serve runs no jobs.
 
 ## Storage
 

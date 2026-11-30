@@ -14,6 +14,10 @@ a `manifest.plist` and serves a folder over HTTPS until someone stops it.
 - **`slipway serve`** stores the builds and serves two listeners. The API and
   the Builds page are on loopback. The install links are on your tailnet, over
   HTTPS with the tailnet certificate, and that listener serves nothing else.
+- **Build jobs**: `slipway serve` also runs `slipway build` as a job for the
+  repositories you list with `-project`, queued one at a time per repository,
+  with its progress as an event stream and the install link at the end. Other
+  tools start builds through this API.
 - **The Builds page** lists each project's builds with their branch, commit,
   version and signing. From it you can copy a link, show its QR code, read the
   build log, pin a build so it is never pruned, or delete it. It also shows a
@@ -22,7 +26,7 @@ a `manifest.plist` and serves a folder over HTTPS until someone stops it.
   Mac, slipway registers as a loupe extension, and the Builds page opens from
   loupe's drawer behind loupe's token.
 - **`slipway mcp`** is an MCP server, so Claude Code, Codex, Grok Build or any
-  other MCP client can start builds, wait on them, and list, pin, rekey or
+  other MCP client can start build jobs, wait on them, and list, pin, rekey or
   delete builds as tools.
 - **The `/install` skill** lets a Claude Code or Grok Build session build an
   app and hand back its link, and optionally install it on a device loupe
@@ -78,8 +82,8 @@ phone on the same tailnet.
   checks the link.
 - [Installing on a phone](docs/installing.md): what an iPhone and an Android
   phone need.
-- [HTTP API](docs/api.md): the routes the page and the CLI use, and the status
-  feed.
+- [HTTP API](docs/api.md): the routes the page and the CLI use, build jobs,
+  and the status feed.
 - [loupe](docs/loupe.md): registering as an extension, and installing on a
   device loupe drives.
 - [MCP server](docs/mcp.md): registering `slipway mcp` with a client, its

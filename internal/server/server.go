@@ -1,5 +1,5 @@
-// Package server is slipway's HTTP side: the build API and the Builds page
-// on a loopback listener, and the install links (/i/) on a TLS listener a
+// Package server is slipway's HTTP side: the build API, the job API and
+// the Builds page on a loopback listener, and the install links (/i/) on a TLS listener a
 // phone can reach. One Server holds the store and serves both handlers.
 package server
 
@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/bmcreations/slipway/internal/builds"
+	"github.com/bmcreations/slipway/internal/jobs"
 )
 
 // Config is what a Server serves from.
@@ -30,6 +31,8 @@ type Config struct {
 	Keep int
 	// MaxUpload bounds one uploaded IPA or APK.
 	MaxUpload int64
+	// Jobs runs builds for /api/jobs. Nil: the routes answer 404.
+	Jobs *jobs.Runner
 	// Logf writes a log line. Nil means log.Printf.
 	Logf func(format string, args ...any)
 }
@@ -42,6 +45,7 @@ type Server struct {
 	base       string
 	keep       int
 	maxUpload  int64
+	jobs       *jobs.Runner
 	logf       func(string, ...any)
 	openMisses *missLimiter
 
@@ -60,7 +64,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{
 		store: cfg.Store, keys: cfg.Keys, statusDir: cfg.StatusDir, base: base,
-		keep: cfg.Keep, maxUpload: cfg.MaxUpload, logf: cfg.Logf,
+		keep: cfg.Keep, maxUpload: cfg.MaxUpload, jobs: cfg.Jobs, logf: cfg.Logf,
 		openMisses: newMissLimiter(), statusSeen: map[string]string{},
 	}
 	if s.keep <= 0 {

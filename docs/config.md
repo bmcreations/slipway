@@ -4,9 +4,10 @@
 `slipway build` looks for it in the current directory and each parent up to
 the repository root.
 
-Only `slipway build` reads the file, in your shell. The server never sees the
-commands it names. Treat it like a Makefile: whoever can change it can run
-commands as you the next time you build.
+Only `slipway build` reads the file: in your shell, or as a build job in
+`slipway serve` for a repository serve was started with `-project` for (see
+[api.md](api.md#build-jobs)). Treat it like a Makefile: whoever can change it
+can run commands as you the next time you, or serve, build it.
 
 Unknown fields are refused, so a typo fails before anything builds.
 

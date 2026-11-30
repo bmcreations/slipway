@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/bmcreations/slipway/internal/builds"
+	"github.com/bmcreations/slipway/internal/jobs"
 	"github.com/bmcreations/slipway/internal/loupereg"
 	"github.com/bmcreations/slipway/internal/server"
 )
@@ -31,6 +32,20 @@ type serveOptions struct {
 	maxUpload                   int64
 	loupe, loupeTokenFile       string
 	loupeTokenExplicit          bool
+	// projects are the directories POST /api/jobs may build, each holding
+	// a .slipway.json.
+	projects  stringList
+	worktrees string
+}
+
+// stringList is a flag that may be given more than once.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ", ") }
+
+func (l *stringList) Set(v string) error {
+	*l = append(*l, v)
+	return nil
 }
 
 // lookupHost resolves --public-url's host when --public-addr is not given.
@@ -44,6 +59,16 @@ func defaultDataDir() string {
 		return filepath.Join(dir, "slipway")
 	}
 	return "slipway"
+}
+
+// defaultWorktreeDir is under the user's cache directory, whose path has no
+// space: some build scripts break on one, and the default data directory,
+// under Application Support, has one.
+func defaultWorktreeDir() string {
+	if dir, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(dir, "slipway", "worktrees")
+	}
+	return filepath.Join(os.TempDir(), "slipway-worktrees")
 }
 
 func defaultLoupeTokenFile() string {
@@ -67,6 +92,8 @@ func parseServeFlags(args []string, stderr io.Writer) (serveOptions, error) {
 	fs.Int64Var(&o.maxUpload, "max-upload", builds.DefaultMaxUploadBytes, "largest IPA or APK accepted, in bytes")
 	fs.StringVar(&o.loupe, "loupe", "https://localhost:18456", `loupe to register with as an extension; "" turns registration off`)
 	fs.StringVar(&o.loupeTokenFile, "loupe-token-file", defaultLoupeTokenFile(), "loupe's token (LOUPE_TOKEN wins unless this is set)")
+	fs.Var(&o.projects, "project", "directory holding a .slipway.json that POST /api/jobs may build; repeat for more (none: every job is refused)")
+	fs.StringVar(&o.worktrees, "worktrees", defaultWorktreeDir(), "directory a job with a ref checks its commit out in, one per serve")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: slipway serve --public-url https://HOST:PORT --cert FILE --key FILE [flags]")
 		fs.PrintDefaults()
@@ -109,6 +136,14 @@ func parseServeFlags(args []string, stderr io.Writer) (serveOptions, error) {
 		if err := loupereg.CheckOrigin(o.loupe); err != nil {
 			return o, usagef("--loupe %q: %v", o.loupe, err)
 		}
+	}
+	for _, p := range o.projects {
+		if !filepath.IsAbs(p) {
+			return o, usagef("--project %q: want an absolute path", p)
+		}
+	}
+	if !filepath.IsAbs(o.worktrees) {
+		return o, usagef("--worktrees %q: want an absolute path", o.worktrees)
 	}
 	return o, nil
 }
@@ -194,9 +229,23 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	if err != nil {
 		return err
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find slipway's own binary for build jobs: %w", err)
+	}
+	// Server is set once the API listens: every job's upload goes to this
+	// serve, whatever the repository's .slipway.json names.
+	builder := &jobs.ExecBuilder{Exe: exe}
+	runner, err := jobs.New(jobs.Config{
+		Projects: o.projects, LogDir: filepath.Join(o.data, "jobs"), WorktreeDir: o.worktrees,
+		Builder: builder, Logf: logf,
+	})
+	if err != nil {
+		return fmt.Errorf("--project: %w", err)
+	}
 	srv, err := server.New(server.Config{
 		Store: store, Keys: keys, StatusDir: filepath.Join(o.data, "status"),
-		PublicBase: o.publicURL, Keep: o.keep, MaxUpload: o.maxUpload, Logf: logf,
+		PublicBase: o.publicURL, Keep: o.keep, MaxUpload: o.maxUpload, Jobs: runner, Logf: logf,
 	})
 	if err != nil {
 		return err
@@ -227,8 +276,14 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	pubSrv.TLSConfig = certs.TLSConfig()
 
 	apiURL := "http://" + apiTCP.String()
+	builder.Server = apiURL
 	fmt.Fprintf(stdout, "slipway: API and Builds page on %s\n", apiURL)
 	fmt.Fprintf(stdout, "slipway: install links on %s (listening on %s)\n", srv.Base(), pubLn.Addr())
+	if projects := runner.Projects(); len(projects) > 0 {
+		fmt.Fprintf(stdout, "slipway: build jobs for %s\n", strings.Join(projects, ", "))
+	} else {
+		fmt.Fprintln(stdout, "slipway: build jobs off: no --project given")
+	}
 
 	errc := make(chan error, 2)
 	go func() { errc <- fmt.Errorf("API listener: %w", apiSrv.Serve(apiLn)) }()
@@ -266,6 +321,10 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 		}
 		cancel()
 	}
+	// Jobs end first: each build is stopped, and every event stream sends
+	// its last event and closes, so none holds the HTTP shutdown open and
+	// no build outlives serve.
+	runner.Shutdown()
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, s := range []*http.Server{apiSrv, pubSrv} {
