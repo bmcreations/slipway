@@ -151,6 +151,9 @@ func TestOneBuildAtATimePerProject(t *testing.T) {
 	if done.State != Succeeded || string(done.Result) != `{"id": "b1"}` || done.Ended == nil {
 		t.Errorf("first ended %+v", done)
 	}
+	if done.Created.Location() != time.UTC || done.Started.Location() != time.UTC || done.Ended.Location() != time.UTC {
+		t.Errorf("times %v %v %v, want UTC like a build's", done.Created, done.Started, done.Ended)
+	}
 	if !strings.Contains(done.LogTail, "building "+a) || !strings.Contains(done.LogTail, "built") {
 		t.Errorf("log tail %q", done.LogTail)
 	}

@@ -621,11 +621,13 @@ func (r *Runner) infoLocked(j *job) Info {
 	info := Info{
 		ID: j.id, State: j.state, Project: j.project, Ref: j.ref, Commit: j.commit,
 		Platform: j.platform, Configuration: j.config, Verify: j.verify,
-		Created: j.created, Canceling: j.canceling && !Final(j.state),
+		// Times are UTC, as a build's are. Elapsed time is measured on the
+		// originals, which keep the monotonic clock that UTC drops.
+		Created: j.created.UTC(), Canceling: j.canceling && !Final(j.state),
 		Result: j.result, Error: j.errText,
 	}
 	if !j.started.IsZero() {
-		t := j.started
+		t := j.started.UTC()
 		info.Started = &t
 		end := j.ended
 		if end.IsZero() {
@@ -634,7 +636,7 @@ func (r *Runner) infoLocked(j *job) Info {
 		info.ElapsedSeconds = end.Sub(j.started).Round(100 * time.Millisecond).Seconds()
 	}
 	if !j.ended.IsZero() {
-		t := j.ended
+		t := j.ended.UTC()
 		info.Ended = &t
 	}
 	return info
