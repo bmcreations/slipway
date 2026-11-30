@@ -167,7 +167,7 @@ func TestMCPToolList(t *testing.T) {
 	type hints struct{ readOnly, destructive, idempotent bool }
 	want := map[string]hints{
 		"builds": {readOnly: true}, "build_info": {readOnly: true}, "projects": {readOnly: true}, "status": {readOnly: true},
-		"board_link": {readOnly: true}, "pin": {idempotent: true}, "rekey": {destructive: true}, "delete_build": {destructive: true},
+		"pin": {idempotent: true}, "rekey": {destructive: true}, "delete_build": {destructive: true},
 		"build": {destructive: true}, "build_status": {readOnly: true}, "build_cancel": {destructive: true, idempotent: true},
 	}
 	got := map[string]*mcp.Tool{}
@@ -179,13 +179,6 @@ func TestMCPToolList(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	// No tool copies the board to GitHub: an agent on always-approve could
-	// publish an issue, and a public issue can't be taken back.
-	for n, tool := range got {
-		if strings.Contains(strings.ToLower(n+" "+tool.Description), "mirror") {
-			t.Errorf("tool %s offers the board mirror", n)
-		}
-	}
 	if len(got) != len(want) {
 		t.Errorf("tools %v, want %d", names, len(want))
 	}
@@ -209,11 +202,6 @@ func TestMCPToolList(t *testing.T) {
 	}
 	if d := got["rekey"].Description; !strings.Contains(d, "old link stops working") {
 		t.Errorf("rekey description %q does not say the old link stops working", d)
-	}
-	for name := range got {
-		if strings.Contains(name, "board") && name != "board_link" {
-			t.Errorf("tool %s: the board's only tool is board_link; a board rekey would break the owner's bookmark unasked", name)
-		}
 	}
 
 	// Defaults a client sees, where false or 0 differs from leaving it out.
@@ -843,7 +831,7 @@ func TestMCPOverPipes(t *testing.T) {
 		} `json:"tools"`
 	}
 	json.Unmarshal(p.call("tools/list", nil), &list)
-	if len(list.Tools) != 11 {
+	if len(list.Tools) != 10 {
 		t.Errorf("tools/list: %d tools", len(list.Tools))
 	}
 

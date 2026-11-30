@@ -2,7 +2,6 @@ package builds
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
@@ -18,11 +17,7 @@ import (
 // lowercase so it survives being read aloud or typed. Whoever has a build's
 // link can install that build and nothing else, so the key is kept readable
 // (0600) for the page to show the link again, unlike a session token.
-var keyPattern = regexp.MustCompile(`^` + KeyExpr + `$`)
-
-// KeyExpr is a key's shape as a regular expression, unanchored, for
-// finding one in text.
-const KeyExpr = `[a-z2-7]{26}`
+var keyPattern = regexp.MustCompile(`^[a-z2-7]{26}$`)
 
 var keyEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
@@ -123,68 +118,6 @@ func (pk *ProjectKeys) Lookup(key string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// KeyFile is one key kept in a file of its own, such as board.key: made the
-// first time it is asked for, kept across restarts, and replaced by Rekey.
-type KeyFile struct {
-	path string
-	mu   sync.Mutex
-	key  string
-}
-
-// NewKeyFile loads path, which need not exist yet.
-func NewKeyFile(path string) (*KeyFile, error) {
-	kf := &KeyFile{path: path}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return kf, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	k := strings.TrimSpace(string(raw))
-	if !ValidKey(k) {
-		return nil, fmt.Errorf("%s: not a key; remove it and slipway makes a new one, which changes the link", path)
-	}
-	kf.key = k
-	return kf, nil
-}
-
-// Key returns the key, making it the first time it is asked for.
-func (kf *KeyFile) Key() (string, error) {
-	kf.mu.Lock()
-	defer kf.mu.Unlock()
-	if kf.key != "" {
-		return kf.key, nil
-	}
-	k := NewKey()
-	if err := writeFileAtomic(kf.path, []byte(k+"\n")); err != nil {
-		return "", err
-	}
-	kf.key = k
-	return k, nil
-}
-
-// Rekey replaces the key; the old one stops matching.
-func (kf *KeyFile) Rekey() (string, error) {
-	kf.mu.Lock()
-	defer kf.mu.Unlock()
-	k := NewKey()
-	if err := writeFileAtomic(kf.path, []byte(k+"\n")); err != nil {
-		return "", err
-	}
-	kf.key = k
-	return k, nil
-}
-
-// Match reports whether k is the key, in constant time. Before a key is
-// made, nothing matches.
-func (kf *KeyFile) Match(k string) bool {
-	kf.mu.Lock()
-	cur := kf.key
-	kf.mu.Unlock()
-	return cur != "" && ValidKey(k) && subtle.ConstantTimeCompare([]byte(cur), []byte(k)) == 1
 }
 
 func (pk *ProjectKeys) saveLocked() error {

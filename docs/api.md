@@ -13,8 +13,7 @@ proxy, under `/api/ext/slipway/`. Install links are a separate listener; see
   `X-Slipway-Request: 1`, or it gets 403. A cross-site form can't set it.
 - **No CORS.** OPTIONS gets 405, and no `Access-Control-*` header is ever sent.
 - **Errors** are `{"error": "..."}`. An unknown route is 404; a wrong method is
-  405 with `Allow`. The only redirect is `/board` to `board/`, relative so it
-  works under loupe's proxy too.
+  405 with `Allow`. No route redirects.
 
 See [security.md](security.md#the-loopback-api) for why.
 
@@ -36,20 +35,8 @@ See [security.md](security.md#the-loopback-api) for why.
 | POST | `/api/builds/projects/{name}/rekey` | a new project key; `{"project", "link"}` |
 | GET | `/api/status` | `{"sources": [...], "errors": [...]}` |
 | PUT, DELETE | `/api/status/{source}` | replace or remove one source's status |
-| GET | `/board/` | the board view; see [board.md](board.md) |
-| GET | `/board/t/{message id}` | one thread on the board |
-| GET | `/api/board` | the last read of the board: `{"snapshot": {...}, "staleSince", "error"}` |
-| GET | `/api/board/link` | `{"link": "https://<public host>/b/<key>/"}` |
-| GET | `/api/board/qr.png` | a QR code of the board link |
-| POST | `/api/board/rekey` | a new board key, so the old link stops working; `{"link"}` |
 
 A project route answers 404 for a name with no builds.
-
-Without `-board-url`, the `/api/board` routes answer 404 with an error saying
-how to turn the view on, and `/board/` says the same as a page.
-`snapshot` is null until the first read works. `staleSince` and `error` are
-there only while reads are failing; `snapshot` then holds the last read that
-worked, if one has.
 
 ### A build
 

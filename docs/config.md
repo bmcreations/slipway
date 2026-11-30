@@ -1,12 +1,11 @@
 # `.slipway.json`
 
-`.slipway.json` sits in an app's repository and says how to build it, and
-whether its board channel is copied to GitHub issues. `slipway build` and
-`slipway board mirror` look for it in the current directory and each parent up
-to the repository root.
+`.slipway.json` sits in an app's repository and says how to build it.
+`slipway build` looks for it in the current directory and each parent up to
+the repository root.
 
-Only those two commands read the file, in your shell. The server never sees
-the commands it names. Treat it like a Makefile: whoever can change it can run
+Only `slipway build` reads the file, in your shell. The server never sees the
+commands it names. Treat it like a Makefile: whoever can change it can run
 commands as you the next time you build.
 
 Unknown fields are refused, so a typo fails before anything builds.
@@ -38,8 +37,7 @@ Unknown fields are refused, so a typo fails before anything builds.
 | `name` | required | The project: lowercase letters, digits and dashes, at most 40. It appears in install links and names the project on the Builds page. |
 | `label` | | A display name, at most 80 characters. |
 | `server` | | The slipway API to upload to. Default: `SLIPWAY_SERVER`, then `http://127.0.0.1:18470`. Plain `http` only to a loopback address; another machine needs `https`. |
-| `ios`, `android` | at least one, or `board` | A recipe per platform. |
-| `board` | | The repository's board channel. See [`board`](#board). A file with `version`, `name` and `board` but no recipe loads, and `slipway build` says there is nothing to build. |
+| `ios`, `android` | at least one | A recipe per platform. |
 
 ## `ios`
 
@@ -147,33 +145,3 @@ The project file isn't changed. The number goes to `xcodebuild` as
 
 slipway reads the package name, version name and version code from the APK
 with `aapt2 dump badging`, from the Android SDK's newest build-tools.
-
-## `board`
-
-Names the repository's channel on the team board, and whether
-`slipway board mirror` copies its tasks to GitHub issues. Without `mirror`,
-or without a `board` block at all, the mirror copies nothing.
-
-```json
-"board": {
-  "channel": "app",
-  "mirror": {
-    "to": "github",
-    "repo": "example/app",
-    "kinds": { "bug": "bug", "feature": "enhancement" }
-  }
-}
-```
-
-| Field | | |
-| --- | --- | --- |
-| `channel` | required | The channel's path, such as `app` or `team/app`. Only tasks posted to exactly this channel are copied. |
-| `mirror.to` | required | `github`, the only target so far. |
-| `mirror.repo` | required | The repository the issues go to, `owner/name`. |
-| `mirror.kinds` | | Maps a task's `kind` label to the GitHub label its issue gets. A kind not listed isn't copied. Default: `bug` to `bug`, `feature` to `enhancement`. |
-
-The board's URL isn't here, since it carries the board's ID; the mirror takes
-it from `-board-url` or from `slipway serve`. Nothing in the block names
-another channel, the board or a person, so the file can sit in a public
-repository. What the mirror copies, and what it holds back, is in
-[board.md](board.md#copying-a-channel-to-github).
