@@ -295,7 +295,7 @@ func (s *Store) writeMeta(b Build) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(s.dir, b.ID, "meta.json"), raw)
+	return WriteFileAtomic(filepath.Join(s.dir, b.ID, "meta.json"), raw)
 }
 
 // Upload is a build being received. Its files land in a directory inside
@@ -420,7 +420,7 @@ func (s *Store) Commit(u *Upload, project, platform string, meta Meta, keep int,
 	if err != nil {
 		return Build{}, nil, err
 	}
-	if err := writeFileAtomic(filepath.Join(u.dir, "meta.json"), raw); err != nil {
+	if err := WriteFileAtomic(filepath.Join(u.dir, "meta.json"), raw); err != nil {
 		return Build{}, nil, err
 	}
 	if err := os.Rename(u.dir, filepath.Join(s.dir, b.ID)); err != nil {

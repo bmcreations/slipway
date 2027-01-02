@@ -155,6 +155,11 @@ type Config struct {
 	// Git is the git binary. Empty means "git".
 	Git  string
 	Logf func(format string, args ...any)
+	// OnFinish, if set, is called with each job that started, once it has
+	// ended: succeeded, failed, or canceled while it ran. It runs in a
+	// goroutine of its own, after the runner has let go of its lock, so
+	// it may take its time and call back into the runner.
+	OnFinish func(Info)
 }
 
 type job struct {
@@ -185,6 +190,7 @@ type Runner struct {
 	keep     int
 	git      string
 	logf     func(string, ...any)
+	onFinish func(Info)
 
 	wg sync.WaitGroup
 
@@ -208,7 +214,7 @@ func New(cfg Config) (*Runner, error) {
 	}
 	r := &Runner{
 		projects: map[string]bool{}, logDir: cfg.LogDir, wtDir: cfg.WorktreeDir,
-		builder: cfg.Builder, keep: cfg.Keep, git: cfg.Git, logf: cfg.Logf,
+		builder: cfg.Builder, keep: cfg.Keep, git: cfg.Git, logf: cfg.Logf, onFinish: cfg.OnFinish,
 		jobs: map[string]*job{}, queues: map[string][]*job{}, running: map[string]*job{},
 		changed: make(chan struct{}),
 	}
@@ -449,7 +455,6 @@ func (r *Runner) finish(j *job, res json.RawMessage, err error) {
 		}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	j.ended = time.Now()
 	switch {
 	case j.canceling:
@@ -459,11 +464,17 @@ func (r *Runner) finish(j *job, res json.RawMessage, err error) {
 	default:
 		j.state, j.result = Succeeded, res
 	}
+	// Taken before trimLocked, which may drop j.
+	info := r.infoLocked(j)
 	delete(r.running, j.project)
 	r.startNextLocked(j.project)
 	close(j.done)
 	r.trimLocked()
 	r.notifyLocked()
+	r.mu.Unlock()
+	if r.onFinish != nil {
+		go r.onFinish(info)
+	}
 }
 
 // trimLocked drops the oldest finished jobs past keep. Caller holds mu.

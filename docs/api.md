@@ -40,8 +40,12 @@ See [security.md](security.md#the-loopback-api) for why.
 | GET | `/api/jobs/{id}?wait=` | one job, with the end of its log |
 | DELETE | `/api/jobs/{id}?wait=` | cancel a job; the job |
 | GET | `/api/jobs/{id}/events` | the job as a stream of server-sent events |
+| GET | `/api/remote/link` | `{"link": "..."}`: the build page's link ([remote.md](remote.md)) |
+| GET | `/api/remote/qr.png` | a QR code of that link |
+| POST | `/api/remote/rekey` | a new page key, dropping every Web Push subscription; `{"link": "..."}` |
 
-A project route answers 404 for a name with no builds.
+A project route answers 404 for a name with no builds. The `/api/remote/`
+routes answer 404 when serve has no `-project`, since the page is off.
 
 ### A build
 
@@ -133,10 +137,11 @@ serve runs on, with serve's environment, and uploads to that serve. With no
 | `configuration` | iOS only: an Xcode configuration to build instead of the recipe's. An Android recipe names its variant in its own steps. |
 | `verify` | Fetch the install link the way a phone would after the upload. Default `true`. |
 
-Any other field is refused. A job with a `ref` builds only what git tracks:
-files such as `local.properties` or a signing file that the repository
-ignores are not in the worktree, and the build sees a detached checkout, so
-its `branch` is empty.
+Any other field is refused. A job with a `ref` builds what git tracks plus
+the files `.slipway.json` lists under
+[`worktree.copy`](config.md#worktree): other files the repository ignores,
+such as `local.properties` or a signing file, are not in the worktree. The
+build sees a detached checkout, so its `branch` is empty.
 
 The answer is the job, with `Location: /api/jobs/{id}`:
 
@@ -193,6 +198,42 @@ curl -sSN http://127.0.0.1:18470/api/jobs/<id>/events
 
 When serve stops, it cancels every queued and running job, and each open
 stream gets its `done` event before serve exits.
+
+When a job succeeds or fails, serve sends its Web Push and ntfy notifications
+([remote.md](remote.md)), whether the job came from this API, `slipway mcp` or
+the build page. A canceled job sends none.
+
+## The build page's routes
+
+The build page has routes of its own on the install listener, under
+`https://<public host>/c/<key>/api/`. They aren't the loopback API: a project
+is named by an id, never a path, and a job takes fewer fields.
+
+| Method | Path under `/c/<key>/api/` | Answers |
+| --- | --- | --- |
+| GET | `config` | `{"push", "vapidKey", "fetch"}`: whether serve sends Web Push, the key to subscribe with, and whether the page may fetch |
+| GET | `projects` | `{"projects": [{"id", "name", "platforms"}]}` |
+| GET | `projects/{id}/refs` | `{"head", "refs": [{"name", "commit", "date", "remote"}]}`: local branches, latest commit first, and remote ones with `-remote-fetch` |
+| POST | `projects/{id}/fetch` | runs `git fetch`, then answers like `refs`. 404 without `-remote-fetch` |
+| GET | `jobs` | `{"jobs": [...]}`, newest first |
+| POST | `jobs` | `{"project", "ref", "platform"}`, with `project` an id from `projects`; starts a job. **202** |
+| GET | `jobs/{id}` | one job, with the end of its log |
+| DELETE | `jobs/{id}` | cancel a job; the job |
+| GET | `jobs/{id}/events` | the job's event stream, as above |
+| POST | `push/subscribe` | keep a `PushSubscription`'s JSON |
+| POST | `push/unsubscribe` | drop one, by its `endpoint` |
+| POST | `push/test` | send a test notification to one kept subscription |
+
+A job here has `project` as an id and `name` as the app's label, and leaves out
+`verify`, `configuration` and `result`. In their place it carries `build`, the
+build's version, signing and links while the store keeps it, and `buildKey`.
+`POST jobs` refuses any other field with 400, and a project id serve doesn't
+have with 403. Every job is verified. The same 429 and 503 apply.
+
+A key that isn't the page's gets the same 404 as any unknown path. A write
+needs `X-Slipway-Request: 1`, and when the browser sends them, an `Origin` of
+the page's own origin and a `Sec-Fetch-Site` of `same-origin`; otherwise 403.
+See [security.md](security.md#the-build-page).
 
 ## Status
 

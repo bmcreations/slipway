@@ -53,6 +53,45 @@ type RepoConfig struct {
 	Server  string         `json:"server,omitempty"`
 	IOS     *IOSRecipe     `json:"ios,omitempty"`
 	Android *AndroidRecipe `json:"android,omitempty"`
+	// Worktree is how serve fills the worktree a job with a ref builds in.
+	Worktree *WorktreeConfig `json:"worktree,omitempty"`
+}
+
+// WorktreeConfig is what a job's worktree needs beyond what git checks out.
+type WorktreeConfig struct {
+	// Copy lists files and directories git doesn't track but the build
+	// needs, such as local.properties or a secrets xcconfig, relative to
+	// the directory holding .slipway.json. serve copies each one from the
+	// project directory it was given into the job's worktree.
+	Copy []string `json:"copy,omitempty"`
+}
+
+// maxWorktreeCopy bounds worktree.copy.
+const maxWorktreeCopy = 64
+
+func (w *WorktreeConfig) validate() error {
+	if len(w.Copy) > maxWorktreeCopy {
+		return fmt.Errorf("copy: at most %d paths", maxWorktreeCopy)
+	}
+	for _, p := range w.Copy {
+		if err := CheckCopyPath(p); err != nil {
+			return fmt.Errorf("copy: %w", err)
+		}
+	}
+	return nil
+}
+
+// CheckCopyPath refuses a worktree.copy path that could leave the
+// project: it must be relative, clean, inside the project, and not in
+// .git.
+func CheckCopyPath(p string) error {
+	if !filepath.IsLocal(p) || filepath.Clean(p) != p || p == "." {
+		return fmt.Errorf("%q: want a clean path inside the project, relative to %s", p, ConfigFile)
+	}
+	if first, _, _ := strings.Cut(filepath.ToSlash(p), "/"); first == ".git" {
+		return fmt.Errorf("%q: nothing under .git is copied", p)
+	}
+	return nil
 }
 
 // IOSRecipe builds a device IPA. With Steps, they run and App names the
@@ -258,6 +297,11 @@ func (c RepoConfig) Validate() error {
 	if c.Android != nil {
 		if err := c.Android.validate(); err != nil {
 			return fmt.Errorf("android: %w", err)
+		}
+	}
+	if c.Worktree != nil {
+		if err := c.Worktree.validate(); err != nil {
+			return fmt.Errorf("worktree: %w", err)
 		}
 	}
 	return nil

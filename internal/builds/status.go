@@ -183,7 +183,7 @@ func WriteStatus(dir string, f StatusFile) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, f.Source+".json"), raw)
+	return WriteFileAtomic(filepath.Join(dir, f.Source+".json"), raw)
 }
 
 // DeleteStatus removes source's file. Removing one that is not there is

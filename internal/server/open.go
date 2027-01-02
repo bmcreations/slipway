@@ -107,7 +107,8 @@ func setOpenHeaders(w http.ResponseWriter) {
 }
 
 // OpenHandler serves the install links, for the TLS listener. It answers
-// GET and HEAD under /i/ and nothing else: no page, no API, no redirect.
+// GET and HEAD under /i/, the remote build page under /c/<key>/ (see
+// remote.go), and nothing else: no redirect.
 // It takes no ServeMux, since a mux answers an unclean path with a
 // redirect rather than a 404.
 func (s *Server) OpenHandler() http.Handler {
@@ -116,6 +117,10 @@ func (s *Server) OpenHandler() http.Handler {
 
 func (s *Server) serveOpen(w http.ResponseWriter, r *http.Request) {
 	setOpenHeaders(w)
+	if strings.HasPrefix(r.URL.Path, "/c/") {
+		s.serveRemote(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		openError(w, http.StatusMethodNotAllowed, "Install links only open; they change nothing.")

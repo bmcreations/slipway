@@ -16,6 +16,7 @@ import (
 
 	"github.com/bmcreations/slipway/internal/builds"
 	"github.com/bmcreations/slipway/internal/jobs"
+	"github.com/bmcreations/slipway/internal/notify"
 )
 
 // Config is what a Server serves from.
@@ -33,6 +34,14 @@ type Config struct {
 	MaxUpload int64
 	// Jobs runs builds for /api/jobs. Nil: the routes answer 404.
 	Jobs *jobs.Runner
+	// Remote holds the remote build page's key, which /c/<key>/ needs.
+	// Nil: /c/ answers 404.
+	Remote *builds.KeyFile
+	// RemoteFetch lets the remote build page run git fetch.
+	RemoteFetch bool
+	// Push sends Web Push and keeps the page's subscriptions. Nil: the
+	// page offers no notifications.
+	Push *notify.Push
 	// Logf writes a log line. Nil means log.Printf.
 	Logf func(format string, args ...any)
 }
@@ -48,6 +57,11 @@ type Server struct {
 	jobs       *jobs.Runner
 	logf       func(string, ...any)
 	openMisses *missLimiter
+
+	remote         *builds.KeyFile
+	remoteFetch    bool
+	remoteProjects []remoteProject
+	push           *notify.Push
 
 	statusMu   sync.Mutex
 	statusSeen map[string]string
@@ -66,6 +80,10 @@ func New(cfg Config) (*Server, error) {
 		store: cfg.Store, keys: cfg.Keys, statusDir: cfg.StatusDir, base: base,
 		keep: cfg.Keep, maxUpload: cfg.MaxUpload, jobs: cfg.Jobs, logf: cfg.Logf,
 		openMisses: newMissLimiter(), statusSeen: map[string]string{},
+		remote: cfg.Remote, remoteFetch: cfg.RemoteFetch, push: cfg.Push,
+	}
+	if s.jobs != nil {
+		s.remoteProjects = remoteProjects(s.jobs.Projects())
 	}
 	if s.keep <= 0 {
 		s.keep = builds.DefaultKeep

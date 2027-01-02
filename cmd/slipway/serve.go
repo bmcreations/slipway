@@ -21,6 +21,7 @@ import (
 	"github.com/bmcreations/slipway/internal/builds"
 	"github.com/bmcreations/slipway/internal/jobs"
 	"github.com/bmcreations/slipway/internal/loupereg"
+	"github.com/bmcreations/slipway/internal/notify"
 	"github.com/bmcreations/slipway/internal/server"
 )
 
@@ -36,6 +37,13 @@ type serveOptions struct {
 	// a .slipway.json.
 	projects  stringList
 	worktrees string
+	// remoteFetch lets the remote build page run git fetch.
+	remoteFetch bool
+	// pushSubject is the contact sent with each Web Push (RFC 8292).
+	pushSubject string
+	// ntfy is a topic URL to publish finished jobs to, and ntfyTokenFile
+	// a file holding its access token.
+	ntfy, ntfyTokenFile string
 }
 
 // stringList is a flag that may be given more than once.
@@ -94,6 +102,10 @@ func parseServeFlags(args []string, stderr io.Writer) (serveOptions, error) {
 	fs.StringVar(&o.loupeTokenFile, "loupe-token-file", defaultLoupeTokenFile(), "loupe's token (LOUPE_TOKEN wins unless this is set)")
 	fs.Var(&o.projects, "project", "directory holding a .slipway.json that POST /api/jobs may build; repeat for more (none: every job is refused)")
 	fs.StringVar(&o.worktrees, "worktrees", defaultWorktreeDir(), "directory a job with a ref checks its commit out in, one per serve")
+	fs.BoolVar(&o.remoteFetch, "remote-fetch", false, "let the remote build page run git fetch in a project")
+	fs.StringVar(&o.pushSubject, "push-subject", "", "contact sent with each Web Push, a mailto: or https: URL (default: --public-url)")
+	fs.StringVar(&o.ntfy, "ntfy", "", "ntfy topic URL to publish finished jobs to, such as https://ntfy.sh/<topic>")
+	fs.StringVar(&o.ntfyTokenFile, "ntfy-token-file", "", "file holding the ntfy access token (default: SLIPWAY_NTFY_TOKEN, if set)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: slipway serve --public-url https://HOST:PORT --cert FILE --key FILE [flags]")
 		fs.PrintDefaults()
@@ -144,6 +156,20 @@ func parseServeFlags(args []string, stderr io.Writer) (serveOptions, error) {
 	}
 	if !filepath.IsAbs(o.worktrees) {
 		return o, usagef("--worktrees %q: want an absolute path", o.worktrees)
+	}
+	if o.pushSubject == "" {
+		o.pushSubject = o.publicURL
+	}
+	if !strings.HasPrefix(o.pushSubject, "mailto:") && !strings.HasPrefix(o.pushSubject, "https://") {
+		return o, usagef("--push-subject %q: want a mailto: or https: URL", o.pushSubject)
+	}
+	if o.ntfyTokenFile != "" && o.ntfy == "" {
+		return o, usagef("--ntfy-token-file needs --ntfy")
+	}
+	if o.ntfy != "" {
+		if _, err := notify.NewNtfy(o.ntfy, ""); err != nil {
+			return o, usagef("--ntfy: %v", err)
+		}
 	}
 	return o, nil
 }
@@ -233,12 +259,37 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	if err != nil {
 		return fmt.Errorf("find slipway's own binary for build jobs: %w", err)
 	}
+	remoteKey, err := builds.NewKeyFile(filepath.Join(o.data, "remote.key"))
+	if err != nil {
+		return err
+	}
+	subject := o.pushSubject
+	if subject == "" {
+		subject = o.publicURL
+	}
+	push, err := notify.NewPush(filepath.Join(o.data, "push"), subject, logf)
+	if err != nil {
+		return err
+	}
+	var ntfy *notify.Ntfy
+	if o.ntfy != "" {
+		token, err := ntfyToken(o.ntfyTokenFile)
+		if err != nil {
+			return err
+		}
+		if ntfy, err = notify.NewNtfy(o.ntfy, token); err != nil {
+			return fmt.Errorf("--ntfy: %w", err)
+		}
+	}
+	notifier := notify.New(notify.Config{
+		Base: o.publicURL, PageKey: remoteKey.Key, Push: push, Ntfy: ntfy, Logf: logf,
+	})
 	// Server is set once the API listens: every job's upload goes to this
 	// serve, whatever the repository's .slipway.json names.
 	builder := &jobs.ExecBuilder{Exe: exe}
 	runner, err := jobs.New(jobs.Config{
 		Projects: o.projects, LogDir: filepath.Join(o.data, "jobs"), WorktreeDir: o.worktrees,
-		Builder: builder, Logf: logf,
+		Builder: builder, Logf: logf, OnFinish: notifier.JobFinished,
 	})
 	if err != nil {
 		return fmt.Errorf("--project: %w", err)
@@ -246,6 +297,7 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	srv, err := server.New(server.Config{
 		Store: store, Keys: keys, StatusDir: filepath.Join(o.data, "status"),
 		PublicBase: o.publicURL, Keep: o.keep, MaxUpload: o.maxUpload, Jobs: runner, Logf: logf,
+		Remote: remoteKey, RemoteFetch: o.remoteFetch, Push: push,
 	})
 	if err != nil {
 		return err
@@ -281,6 +333,7 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	fmt.Fprintf(stdout, "slipway: install links on %s (listening on %s)\n", srv.Base(), pubLn.Addr())
 	if projects := runner.Projects(); len(projects) > 0 {
 		fmt.Fprintf(stdout, "slipway: build jobs for %s\n", strings.Join(projects, ", "))
+		fmt.Fprintln(stdout, "slipway: remote build page on the install-link listener; `slipway remote link` prints it")
 	} else {
 		fmt.Fprintln(stdout, "slipway: build jobs off: no --project given")
 	}
@@ -336,4 +389,19 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 		return runErr
 	}
 	return nil
+}
+
+// ntfyToken is the ntfy access token: --ntfy-token-file's first line, else
+// SLIPWAY_NTFY_TOKEN, else none. A token is never a flag, so it stays out
+// of ps and shell history.
+func ntfyToken(file string) (string, error) {
+	if file == "" {
+		return strings.TrimSpace(os.Getenv("SLIPWAY_NTFY_TOKEN")), nil
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("--ntfy-token-file: %w", err)
+	}
+	line, _, _ := strings.Cut(string(raw), "\n")
+	return strings.TrimSpace(line), nil
 }

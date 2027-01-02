@@ -150,6 +150,8 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		if allow(w, r, http.MethodPut, http.MethodDelete) {
 			s.handleStatusSource(w, r, strings.TrimPrefix(p, "/api/status/"))
 		}
+	case strings.HasPrefix(p, "/api/remote/"):
+		s.serveRemoteLinkAPI(w, r, strings.TrimPrefix(p, "/api/remote/"))
 	case p == "/api/jobs":
 		s.serveJobs(w, r, "")
 	case strings.HasPrefix(p, "/api/jobs/"):

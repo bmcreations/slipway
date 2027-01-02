@@ -168,6 +168,11 @@ func TestRepoConfigValidate(t *testing.T) {
 		"bad server":          func(c *RepoConfig) { c.Server = "127.0.0.1:18470" },
 		"no platform":         func(c *RepoConfig) { c.IOS, c.Android = nil, nil },
 		"android no apk":      func(c *RepoConfig) { c.Android.APK = "" },
+		"copy parent":         func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{"../secrets"}} },
+		"copy absolute":       func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{"/etc/hosts"}} },
+		"copy unclean":        func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{"a/../b"}} },
+		"copy dot":            func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{"."}} },
+		"copy git":            func(c *RepoConfig) { c.Worktree = &WorktreeConfig{Copy: []string{".git/config"}} },
 		"scheme without project": func(c *RepoConfig) {
 			c.IOS.Steps = nil
 			c.IOS.App = ""
@@ -182,6 +187,14 @@ func TestRepoConfigValidate(t *testing.T) {
 				t.Fatalf("%s: accepted", name)
 			}
 		})
+	}
+}
+
+func TestWorktreeCopyAcceptsNestedPaths(t *testing.T) {
+	c := validRepoConfig()
+	c.Worktree = &WorktreeConfig{Copy: []string{"local.properties", "Configurations/secrets.local.xcconfig", ".env"}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -422,5 +435,58 @@ func TestWriteLogOverCapIsInvalid(t *testing.T) {
 	}
 	if err := u.WriteLog(strings.NewReader("0123"), 4); err != nil {
 		t.Fatalf("log at the cap: %v", err)
+	}
+}
+
+func TestKeyFilePersistAndRekey(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "remote.key")
+	kf, err := NewKeyFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("the key file exists before a key was asked for: %v", err)
+	}
+	if kf.Match("") || kf.Match(NewKey()) {
+		t.Fatal("a key matched before one was made")
+	}
+	k1, err := kf.Key()
+	if err != nil || !ValidKey(k1) {
+		t.Fatalf("Key() = %q %v", k1, err)
+	}
+	if len(k1) != len(NewKey()) {
+		t.Fatalf("key %d chars, an install key is %d", len(k1), len(NewKey()))
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key file mode: %v %v", fi.Mode(), err)
+	}
+	again, err := NewKeyFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Match(k1) {
+		t.Fatal("the key did not survive a restart")
+	}
+	if k, _ := again.Key(); k != k1 {
+		t.Fatalf("reloaded key %q, want %q", k, k1)
+	}
+	k2, err := again.Rekey()
+	if err != nil || k2 == k1 || !ValidKey(k2) {
+		t.Fatalf("rekey: %q %v", k2, err)
+	}
+	if again.Match(k1) || !again.Match(k2) || again.Match(k2[:len(k2)-1]) {
+		t.Fatal("after rekey, want only the new key to match")
+	}
+	if third, _ := NewKeyFile(p); !third.Match(k2) {
+		t.Fatal("the new key was not written")
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key file mode after rekey: %v %v", fi.Mode(), err)
+	}
+	if err := os.WriteFile(p, []byte("not a key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewKeyFile(p); err == nil {
+		t.Fatal("a file that holds no key loaded")
 	}
 }
