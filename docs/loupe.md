@@ -23,8 +23,10 @@ slipway remote link
 ```
 
 Use `slipway projects remove .` to revoke access. Paths are absolute with
-symlinks resolved. Run `loupe ext add slipway` after each change to restart
-the extension and read the new settings.
+symlinks resolved. If you already deleted the repository, pass the path
+from `slipway projects list` to `slipway projects remove`. Run
+`loupe ext add slipway` after each change to restart the extension and read
+the new settings.
 
 Managed Slipway creates `~/Library/Application Support/slipway/config.json`
 with mode 0600 and these defaults.
@@ -43,8 +45,10 @@ with mode 0600 and these defaults.
 `keep` counts unpinned builds per project and platform. Enable `remoteFetch`
 to let the remote page run Git fetch. Set `ntfy` to a topic URL and optionally
 `ntfyTokenFile` to a file holding its token. See [notifications](remote.md).
-A bad config leaves jobs off and shows the error on **Builds**. Standalone
-`serve` ignores this file and uses its flags.
+A bad config leaves jobs off and shows the error on **Builds**. If a project
+or notification setting fails validation, install links can still use an
+explicit `publicPort`. Slipway leaves links off if it can't parse the file
+or determine a safe port. Standalone `serve` ignores this file and uses its flags.
 
 ## Install links
 

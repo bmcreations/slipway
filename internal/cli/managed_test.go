@@ -75,7 +75,7 @@ func TestManagedProjects(t *testing.T) {
 	}
 	path := filepath.Join(dir, "config.json")
 	c, err := readConfig(path)
-	if err != nil || len(c.Projects) != 0 || c.PublicPort != 18471 || c.Keep != 10 || c.RemoteFetch {
+	if err != nil || len(c.Projects) != 0 || c.PublicPort == nil || *c.PublicPort != 18471 || c.Keep != 10 || c.RemoteFetch {
 		t.Fatalf("%+v %v", c, err)
 	}
 	if f, err := os.Stat(path); err != nil || f.Mode().Perm() != 0600 {
@@ -130,11 +130,17 @@ func TestLocalTailnet(t *testing.T) {
 }
 
 func TestManagedAPI(t *testing.T) {
-	for _, mode := range []string{"invalid", "locked", "no-tls"} {
+	for _, mode := range []string{"invalid", "stale-project", "locked", "no-tls"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			if mode == "invalid" {
 				if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"projects":[`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "stale-project" {
+				c := managedConfig{Projects: []string{filepath.Join(dir, "gone")}, Keep: 50, PublicPort: new(29471)}
+				if err := c.save(filepath.Join(dir, "config.json")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -192,7 +198,10 @@ func TestManagedAPI(t *testing.T) {
 					if mode == "invalid" && !strings.Contains(res.ConfigError, "unexpected EOF") {
 						t.Fatal(res.ConfigError)
 					}
-					if mode == "no-tls" && res.PublicStatus.Reason != noTLS {
+					if mode == "stale-project" && !strings.Contains(res.ConfigError, "gone") {
+						t.Fatal(res.ConfigError)
+					}
+					if (mode == "no-tls" || mode == "stale-project") && res.PublicStatus.Reason != noTLS {
 						t.Fatal(res.PublicStatus)
 					}
 					break
@@ -220,5 +229,138 @@ func TestLoupeConfigFields(t *testing.T) {
 	cert, key, err := loupePaths(t.Context(), loupe.Client(), loupe.URL, "test")
 	if err != nil || cert != "/tmp/test.crt" || key != "/tmp/test.key" {
 		t.Fatalf("cert %q key %q: %v", cert, key, err)
+	}
+}
+
+func TestRemoveDeletedProject(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SLIPWAY_DATA", dir)
+	path := filepath.Join(dir, "config.json")
+	first, second := writeRepo(t, "{}"), writeRepo(t, "{}")
+	for _, repo := range []string{first, second} {
+		if err := runProjects(t.Context(), []string{"add", repo}, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone, err := filepath.EvalSymlinks(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readConfig(path); err == nil {
+		t.Fatal("accepted missing project at startup")
+	}
+	if err := runProjects(t.Context(), []string{"add", second}, io.Discard, io.Discard); err == nil {
+		t.Fatal("add skipped validation of existing projects")
+	}
+	var out bytes.Buffer
+	if err := runProjects(t.Context(), []string{"list"}, &out, io.Discard); err != nil || !strings.Contains(out.String(), gone+"\n") {
+		t.Fatalf("list: %q %v", out.String(), err)
+	}
+	if err := runProjects(t.Context(), []string{"remove", gone}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := filepath.EvalSymlinks(second)
+	if c, err := readConfig(path); err != nil || len(c.Projects) != 1 || c.Projects[0] != want {
+		t.Fatalf("remaining projects: %v, %v", c.Projects, err)
+	}
+}
+
+func TestPublicRefresh(t *testing.T) {
+	cert, key := writeCert(t, t.TempDir())
+	name, cfg, err := publicCert(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := cfg.GetCertificate(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextCert, nextKey := writeCert(t, t.TempDir())
+	loupe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k := key
+		switch r.URL.Path {
+		case "/fail/api/config":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case "/timeout/api/config":
+			<-r.Context().Done()
+			return
+		case "/disable/api/config":
+			io.WriteString(w, `{"fields":[]}`)
+			return
+		case "/invalid/api/config":
+			io.WriteString(w, `{"fields":false}`)
+			return
+		case "/changed/api/config":
+			k = nextKey
+		}
+		fmt.Fprintf(w, `{"fields":[{"name":"tlsCert","value":%q},{"name":"tlsKey","value":%q}]}`, cert, k)
+	}))
+	defer loupe.Close()
+	// Model the already-bound listener without opening a tailnet socket.
+	h := &http.Server{TLSConfig: cfg}
+	ip := "100.64.0.10"
+	p := publicListener{
+		http: h, cert: cert, key: key, addr: ip + ":29471", base: "https://" + name + ":29471",
+		addrs: func() ([]net.Addr, error) {
+			return []net.Addr{&net.IPNet{IP: net.ParseIP(ip), Mask: net.CIDRMask(32, 32)}}, nil
+		},
+	}
+	check := func(path string, keep bool) {
+		t.Helper()
+		client := loupe.Client()
+		if path == "/timeout" {
+			client = &http.Client{Timeout: 100 * time.Millisecond}
+		}
+		err := p.refresh(t.Context(), client, loupe.URL+path, "test", 29471)
+		if (err == nil) != keep || p.http != h || p.http.TLSConfig != cfg {
+			t.Fatalf("refresh %q: keep = %v, error = %v", path, keep, err)
+		}
+	}
+	check("/fail", true)
+	check("/timeout", true)
+	check("/disable", false)
+	check("/invalid", false)
+	check("/changed", false)
+	ip = "100.64.0.11"
+	check("/fail", false)
+	ip = "100.64.0.10"
+	expiry := live.Leaf.NotAfter
+	live.Leaf.NotAfter = time.Now().Add(-time.Hour)
+	check("/fail", false)
+	live.Leaf.NotAfter = expiry
+	live.Leaf.DNSNames = []string{"other.example.ts.net"}
+	check("/fail", false)
+	live.Leaf.DNSNames = []string{name}
+
+	// A poll between the two renames must leave the original loader in
+	// place. It picks up the new pair on its next five-second check.
+	if err := os.Rename(nextCert, cert); err != nil {
+		t.Fatal(err)
+	}
+	check("", true)
+	if pair, err := cfg.GetCertificate(nil); err != nil || pair != live {
+		t.Fatalf("lost the valid pair during renewal: %v", err)
+	}
+	if err := os.Rename(nextKey, key); err != nil {
+		t.Fatal(err)
+	}
+	check("", true)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		pair, err := cfg.GetCertificate(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(pair.Leaf.Raw, live.Leaf.Raw) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("listener did not pick up the renewed pair")
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

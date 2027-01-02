@@ -59,7 +59,7 @@ type Subscription struct {
 // Push sends Web Push messages to the subscriptions it keeps.
 type Push struct {
 	dir     string
-	subject string
+	subject func() string
 	key     *vapidKey
 	client  *http.Client
 	logf    func(string, ...any)
@@ -73,11 +73,8 @@ type Push struct {
 }
 
 // NewPush loads or makes the VAPID key pair and the subscriptions in dir.
-// subject is the contact RFC 8292 asks for: a mailto: or https: URL.
-func NewPush(dir, subject string, logf func(string, ...any)) (*Push, error) {
-	if !strings.HasPrefix(subject, "mailto:") && !strings.HasPrefix(subject, "https://") {
-		return nil, fmt.Errorf("push subject %q: want a mailto: or https: URL", subject)
-	}
+// subject returns the current RFC 8292 contact when a push is sent.
+func NewPush(dir string, subject func() string, logf func(string, ...any)) (*Push, error) {
 	key, err := loadVAPID(filepath.Join(dir, "vapid.json"))
 	if err != nil {
 		return nil, err
@@ -297,7 +294,11 @@ func (p *Push) send(ctx context.Context, s Subscription, payload []byte, urgent 
 	if err != nil {
 		return 0, err
 	}
-	authz, err := p.key.authorization(u.Scheme+"://"+u.Host, p.subject, p.now())
+	subject := p.subject()
+	if !strings.HasPrefix(subject, "mailto:") && !strings.HasPrefix(subject, "https://") {
+		return 0, fmt.Errorf("push subject %q: want a mailto: or https: URL", subject)
+	}
+	authz, err := p.key.authorization(u.Scheme+"://"+u.Host, subject, p.now())
 	if err != nil {
 		return 0, err
 	}

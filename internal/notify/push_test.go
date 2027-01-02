@@ -88,9 +88,11 @@ func newPushService(t *testing.T, browsers map[string]browser) *pushService {
 	return ps
 }
 
+func testSubject() string { return "mailto:builds@example.com" }
+
 func newTestPush(t *testing.T, ps *pushService) *Push {
 	t.Helper()
-	p, err := NewPush(filepath.Join(t.TempDir(), "push"), "mailto:builds@example.com", t.Logf)
+	p, err := NewPush(filepath.Join(t.TempDir(), "push"), testSubject, t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +147,7 @@ func TestAllowedEndpoint(t *testing.T) {
 
 func TestSubscriptionsAreKept(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "push")
-	p, err := NewPush(dir, "mailto:builds@example.com", t.Logf)
+	p, err := NewPush(dir, testSubject, t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +169,7 @@ func TestSubscriptionsAreKept(t *testing.T) {
 	}
 
 	// A restart keeps both the subscription and the key it was made for.
-	again, err := NewPush(dir, "mailto:builds@example.com", t.Logf)
+	again, err := NewPush(dir, testSubject, t.Logf)
 	if err != nil || !again.Subscribed(s.Endpoint) || again.PublicKey() != p.PublicKey() {
 		t.Fatalf("after restart: %v subscribed=%v", err, again.Subscribed(s.Endpoint))
 	}
@@ -291,7 +293,7 @@ func TestSendDropsGoneSubscriptions(t *testing.T) {
 		t.Error("a 429 subscription was dropped")
 	}
 	// The drop is on disk too.
-	again, _ := NewPush(p.dir, "mailto:builds@example.com", t.Logf)
+	again, _ := NewPush(p.dir, testSubject, t.Logf)
 	if again.Count() != 1 {
 		t.Errorf("after restart %d subscriptions", again.Count())
 	}
@@ -444,5 +446,48 @@ func TestJobFinishedSendsBoth(t *testing.T) {
 	}
 	if ntfyBody != "iOS · exit status 65" {
 		t.Errorf("ntfy got %q", ntfyBody)
+	}
+}
+
+func TestPushSubjectTracksPublicBase(t *testing.T) {
+	b := newBrowser(t)
+	ps := newPushService(t, map[string]browser{"/p": b})
+	p := newTestPush(t, ps)
+	var base string
+	p.subject = func() string { return base }
+	if err := p.Subscribe(b.sub(ps.URL + "/p")); err != nil {
+		t.Fatal(err)
+	}
+	for i, origin := range []string{"https://mac.example.ts.net:29471", "https://new.example.ts.net:29471"} {
+		base = origin
+		if sent, err := p.Send(t.Context(), Message{}, ""); err != nil || sent != 1 {
+			t.Fatalf("sent %d: %v", sent, err)
+		}
+		claims, _ := checkVAPID(t, ps.got[i].header.Get("Authorization"))
+		if claims.Sub != base {
+			t.Fatalf("sub = %q, want %q", claims.Sub, base)
+		}
+	}
+}
+
+func TestJobFinishedWithoutLinks(t *testing.T) {
+	sent := make(chan http.Header, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent <- r.Header.Clone()
+	}))
+	defer srv.Close()
+	nt, err := NewNtfy(srv.URL+"/topic", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := New(Config{Ntfy: nt, PageKey: func() (string, error) { return "unused", nil }})
+	n.JobFinished(jobs.Info{State: jobs.Succeeded, Platform: "ios", Result: json.RawMessage(`{"name":"Example","links":{"page":"https://old.example.ts.net/i/key/"}}`)})
+	select {
+	case h := <-sent:
+		if h.Get("Click") != "" || h.Get("Actions") != "" {
+			t.Error("ntfy included a link while degraded")
+		}
+	default:
+		t.Error("no ntfy notification")
 	}
 }

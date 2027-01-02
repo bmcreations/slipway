@@ -25,7 +25,7 @@ func managedDirs() (string, string) {
 
 type managedConfig struct {
 	Projects      []string `json:"projects"`
-	PublicPort    int      `json:"publicPort"`
+	PublicPort    *int     `json:"publicPort,omitempty"`
 	Keep          int      `json:"keep"`
 	RemoteFetch   bool     `json:"remoteFetch"`
 	Ntfy          string   `json:"ntfy"`
@@ -55,10 +55,14 @@ func canonicalProject(dir string) (string, error) {
 	return abs, nil
 }
 
-func readConfig(path string) (managedConfig, error) {
-	c := managedConfig{Projects: []string{}, PublicPort: 18471, Keep: builds.DefaultKeep}
+const defaultPublicPort = 18471
+
+// Listing and removing entries must work after a repository disappears.
+func parseConfig(path string) (managedConfig, error) {
+	c := managedConfig{Projects: []string{}, Keep: builds.DefaultKeep}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
+		c.PublicPort = new(defaultPublicPort)
 		return c, c.save(path)
 	}
 	if err != nil {
@@ -75,8 +79,17 @@ func readConfig(path string) (managedConfig, error) {
 	if d.Decode(new(any)) != io.EOF || bytes.Equal(bytes.TrimSpace(b), []byte("null")) || c.Projects == nil {
 		return c, errors.New("expected one JSON object with a projects array")
 	}
-	if c.PublicPort < 1 || c.PublicPort > 65535 || c.Keep < 1 {
+	if c.PublicPort != nil && (*c.PublicPort < 1 || *c.PublicPort > 65535) || c.Keep < 1 {
 		return c, errors.New("want publicPort 1–65535 and keep at least 1")
+	}
+	return c, nil
+}
+
+func readConfig(path string) (managedConfig, error) {
+	c, err := parseConfig(path)
+	if err != nil {
+		// Never use a port from a partially decoded config.
+		return managedConfig{}, err
 	}
 	for i, p := range c.Projects {
 		if !filepath.IsAbs(p) {
@@ -112,7 +125,11 @@ func runProjects(_ context.Context, args []string, out, _ io.Writer) error {
 	}
 	dir, _ := managedDirs()
 	path := filepath.Join(dir, "config.json")
-	c, err := readConfig(path)
+	load := parseConfig
+	if args[0] == "add" {
+		load = readConfig
+	}
+	c, err := load(path)
 	if err != nil {
 		return fmt.Errorf("config.json: %w", err)
 	}
@@ -122,7 +139,17 @@ func runProjects(_ context.Context, args []string, out, _ io.Writer) error {
 		}
 		return nil
 	}
-	p, err := canonicalProject(args[1])
+	var p string
+	if args[0] == "add" {
+		p, err = canonicalProject(args[1])
+	} else {
+		p, err = filepath.Abs(args[1])
+		if err == nil && !slices.Contains(c.Projects, p) {
+			if resolved, resolveErr := filepath.EvalSymlinks(p); resolveErr == nil {
+				p = resolved
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}

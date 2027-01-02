@@ -359,9 +359,12 @@ func openApp(o serveOptions, logf func(string, ...any)) (*application, error) {
 	if err != nil {
 		return nil, err
 	}
-	subject := o.pushSubject
-	if subject == "" {
-		subject = o.publicURL
+	var srv *server.Server
+	subject := func() string {
+		if o.pushSubject != "" {
+			return o.pushSubject
+		}
+		return srv.Base()
 	}
 	push, err := notify.NewPush(filepath.Join(o.data, "push"), subject, logf)
 	if err != nil {
@@ -377,13 +380,8 @@ func openApp(o serveOptions, logf func(string, ...any)) (*application, error) {
 			return nil, fmt.Errorf("--ntfy: %w", err)
 		}
 	}
-	var srv *server.Server
 	onFinish := func(info jobs.Info) {
-		base := srv.Base()
-		if base == "" {
-			return
-		}
-		notify.New(notify.Config{Base: base, PageKey: remoteKey.Key, Push: push, Ntfy: ntfy, Logf: logf}).JobFinished(info)
+		notify.New(notify.Config{Base: srv.Base(), PageKey: remoteKey.Key, Push: push, Ntfy: ntfy, Logf: logf}).JobFinished(info)
 	}
 	// Server is set once the API listens: every job's upload goes to this
 	// serve, whatever the repository's .slipway.json names.

@@ -39,7 +39,7 @@ func newRemoteEnv(t *testing.T) *remoteEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	push, err := notify.NewPush(filepath.Join(dir, "push"), testBase, nil)
+	push, err := notify.NewPush(filepath.Join(dir, "push"), e.s.Base, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,5 +486,29 @@ func TestMaskHome(t *testing.T) {
 		if got := maskHome(in); got != want {
 			t.Errorf("maskHome(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRemoteRekeyWithoutLinks(t *testing.T) {
+	e := newRemoteEnv(t)
+	if err := e.push.Subscribe(testSubscription(t, "https://web.push.apple.com/abc")); err != nil {
+		t.Fatal(err)
+	}
+	const reason = "Install links are off: this Mac has no Tailscale address."
+	e.s.SetPublic("", reason)
+	for _, path := range []string{"link", "qr.png"} {
+		w := e.do(t, httptest.NewRequest(http.MethodGet, "/api/remote/"+path, nil))
+		if w.Code != 503 || !strings.Contains(w.Body.String(), reason) {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	w := e.do(t, httptest.NewRequest(http.MethodPost, "/api/remote/rekey", nil))
+	var res RemoteLinkResponse
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil || res.Link != "" || res.Reason != reason || e.push.Count() != 0 {
+		t.Fatalf("rekey: %d %s, subscriptions %d", w.Code, w.Body, e.push.Count())
+	}
+	e.s.SetPublic(testBase, "")
+	if w := e.remote(t, http.MethodGet, e.page(), ""); w.Code != 404 {
+		t.Errorf("old page after recovery: %d", w.Code)
 	}
 }

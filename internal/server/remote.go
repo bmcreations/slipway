@@ -536,10 +536,11 @@ func (s *Server) serveRemotePush(w http.ResponseWriter, r *http.Request, route, 
 
 // RemoteLinkResponse is GET /api/remote/link and POST /api/remote/rekey.
 type RemoteLinkResponse struct {
-	Link string `json:"link"`
+	Link   string `json:"link"`
+	Reason string `json:"reason,omitempty"`
 }
 
-func (s *Server) remoteLink(key string) string { return s.Base() + "/c/" + key + "/" }
+func (st *publicState) remoteLink(key string) string { return st.base + "/c/" + key + "/" }
 
 // serveRemoteLinkAPI is /api/remote/link, /api/remote/qr.png and
 // /api/remote/rekey, on loopback.
@@ -556,11 +557,12 @@ func (s *Server) serveRemoteLinkAPI(w http.ResponseWriter, r *http.Request, op s
 	if !allow(w, r, method) {
 		return
 	}
-	if st := s.public.Load(); !st.status.Ready {
+	st := s.public.Load()
+	if !st.status.Ready && op != "rekey" {
 		writeError(w, http.StatusServiceUnavailable, "%s", st.status.Reason)
 		return
 	}
-	if !s.remoteOn() {
+	if !s.remoteOn() && (st.status.Ready || s.remote == nil) {
 		writeError(w, http.StatusNotFound, "the remote build page is off: start slipway serve with one or more -project flags")
 		return
 	}
@@ -578,7 +580,12 @@ func (s *Server) serveRemoteLinkAPI(w http.ResponseWriter, r *http.Request, op s
 			}
 		}
 		s.logf("rekey: remote")
-		writeJSON(w, http.StatusOK, RemoteLinkResponse{Link: s.remoteLink(key)})
+		st = s.public.Load()
+		if !st.status.Ready {
+			writeJSON(w, http.StatusOK, RemoteLinkResponse{Reason: st.status.Reason})
+			return
+		}
+		writeJSON(w, http.StatusOK, RemoteLinkResponse{Link: st.remoteLink(key)})
 		return
 	}
 	key, err := s.remote.Key()
@@ -587,8 +594,8 @@ func (s *Server) serveRemoteLinkAPI(w http.ResponseWriter, r *http.Request, op s
 		return
 	}
 	if op == "qr.png" {
-		serveQR(w, s.remoteLink(key))
+		serveQR(w, st.remoteLink(key))
 		return
 	}
-	writeJSON(w, http.StatusOK, RemoteLinkResponse{Link: s.remoteLink(key)})
+	writeJSON(w, http.StatusOK, RemoteLinkResponse{Link: st.remoteLink(key)})
 }

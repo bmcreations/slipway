@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -30,6 +31,10 @@ const (
 	noAddress    = off + "this Mac has no Tailscale address."
 )
 
+// A failed read gives no new configuration. An invalid response or an
+// explicit TLS change must instead take the old listener down.
+type transientRead struct{ error }
+
 func loupePaths(ctx context.Context, client *http.Client, origin, token string) (string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(origin, "/")+"/api/config", nil)
 	if err != nil {
@@ -38,11 +43,11 @@ func loupePaths(ctx context.Context, client *http.Client, origin, token string) 
 	req.Header.Set("Authorization", "Bearer "+token)
 	res, err := client.Do(req)
 	if err != nil {
-		return "", "", err
+		return "", "", transientRead{err}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return "", "", fmt.Errorf("loupe config HTTP %d", res.StatusCode)
+		return "", "", transientRead{fmt.Errorf("loupe config HTTP %d", res.StatusCode)}
 	}
 	var config struct {
 		Fields []struct {
@@ -50,7 +55,11 @@ func loupePaths(ctx context.Context, client *http.Client, origin, token string) 
 			Value json.RawMessage
 		}
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&config); err != nil {
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return "", "", transientRead{err}
+	}
+	if err := json.Unmarshal(body, &config); err != nil {
 		return "", "", err
 	}
 	var cert, key string
@@ -99,7 +108,12 @@ func publicCert(cert, key string) (string, *tls.Config, error) {
 	}
 	files, err := server.LoadCertFiles(cert, key, nil)
 	if err != nil {
-		return "", nil, fmt.Errorf("%s%s and %s: %w", off, cert, key, err)
+		err = fmt.Errorf("%s%s and %s: %w", off, cert, key, err)
+		// Renewal may replace the two readable files in separate steps.
+		if !errors.As(err, new(*os.PathError)) {
+			err = transientRead{err}
+		}
+		return "", nil, err
 	}
 	pair, _ := files.GetCertificate(nil)
 	name, err := tailnetName(pair.Leaf, cert)
@@ -159,6 +173,7 @@ type publicListener struct {
 	http                  *http.Server
 	addr, cert, key, base string
 	stopped               chan error
+	addrs                 func() ([]net.Addr, error)
 }
 
 func (p *publicListener) close() {
@@ -171,22 +186,37 @@ func (p *publicListener) close() {
 
 func (p *publicListener) refresh(ctx context.Context, client *http.Client, origin, token string, port int) error {
 	cert, key, err := loupePaths(ctx, client, origin, token)
+	var name string
+	var cfg *tls.Config
 	if err != nil {
-		return fmt.Errorf("%sread loupe config: %w", off, err)
+		err = fmt.Errorf("%sread loupe config: %w", off, err)
+	} else {
+		name, cfg, err = publicCert(cert, key)
+		if err != nil && (cert != p.cert || key != p.key) {
+			return err
+		}
 	}
-	name, cfg, err := publicCert(cert, key)
-	if err != nil {
+	if err != nil && (p.http == nil || !errors.As(err, new(transientRead))) {
 		return err
 	}
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
+	addrs, addrErr := p.addrs()
+	if addrErr != nil {
 		return errors.New(noAddress)
 	}
-	host, err := localTailnet(addrs)
-	if err != nil {
-		return err
+	host, addrErr := localTailnet(addrs)
+	if addrErr != nil {
+		return addrErr
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	if err != nil {
+		if p.addr != addr {
+			return err
+		}
+		// Ask the live loader. It checks the served leaf's dates and name
+		// even if the latest on-disk pair hasn't loaded yet.
+		_, liveErr := p.http.TLSConfig.GetCertificate(nil)
+		return liveErr
+	}
 	base := "https://" + net.JoinHostPort(name, strconv.Itoa(port))
 	if p.http != nil && p.addr == addr && p.cert == cert && p.key == key && p.base == base {
 		return nil
@@ -208,7 +238,7 @@ func (p *publicListener) refresh(ctx context.Context, client *http.Client, origi
 func runPublic(ctx context.Context, s *server.Server, origin, token string, port int) {
 	client := loupereg.DefaultClient(origin)
 	defer client.CloseIdleConnections()
-	p := publicListener{srv: s}
+	p := publicListener{srv: s, addrs: net.InterfaceAddrs}
 	defer p.close()
 	for {
 		if err := p.refresh(ctx, client, origin, token, port); err != nil && ctx.Err() == nil {

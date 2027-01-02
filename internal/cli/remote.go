@@ -75,6 +75,11 @@ func runRemote(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if err != nil {
 		return err
 	}
+	if op == "rekey" && res.Link == "" {
+		fmt.Fprintln(stderr, "slipway: the old remote build page link no longer opens")
+		fmt.Fprintln(stderr, res.Reason)
+		return nil
+	}
 	fmt.Fprintln(stdout, res.Link)
 	if op == "rekey" {
 		fmt.Fprintln(stderr, "slipway: the old remote build page link no longer opens; add the new one to the Home Screen again")

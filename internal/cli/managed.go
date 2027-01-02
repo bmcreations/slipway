@@ -130,11 +130,10 @@ func managedServe(ctx context.Context, o serveOptions, token string, stdout io.W
 	if err != nil {
 		o.configError = "config.json: " + err.Error()
 		// An unreadable keep setting must never prune a migrated collection.
-		c = managedConfig{Keep: math.MaxInt}
+		c = managedConfig{Keep: math.MaxInt, PublicPort: c.PublicPort}
 	}
 	o.keep, o.projects, o.remoteFetch = c.Keep, c.Projects, c.RemoteFetch
 	o.ntfy, o.ntfyTokenFile = c.Ntfy, c.NtfyTokenFile
-	o.pushSubject = "https://localhost"
 	app, err := openApp(o, logf)
 	if err != nil {
 		return err
@@ -146,9 +145,13 @@ func managedServe(ctx context.Context, o serveOptions, token string, stdout io.W
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if o.configError != "" {
+		if o.configError != "" && c.PublicPort == nil {
 			app.srv.SetPublic("", off+o.configError)
 			return
+		}
+		publicPort := defaultPublicPort
+		if c.PublicPort != nil {
+			publicPort = *c.PublicPort
 		}
 		u, _ := url.Parse(o.loupe)
 		port := u.Port()
@@ -158,11 +161,11 @@ func managedServe(ctx context.Context, o serveOptions, token string, stdout io.W
 				port = "80"
 			}
 		}
-		if port == fmt.Sprint(c.PublicPort) {
+		if port == fmt.Sprint(publicPort) {
 			app.srv.SetPublic("", "Install links are off: publicPort must differ from Loupe's port.")
 			return
 		}
-		runPublic(pubCtx, app.srv, o.loupe, token, c.PublicPort)
+		runPublic(pubCtx, app.srv, o.loupe, token, publicPort)
 	}()
 	select {
 	case <-ctx.Done():
