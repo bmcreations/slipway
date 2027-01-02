@@ -106,13 +106,13 @@ test('clock', () => {
 
 test('stateText and jobTitle', () => {
   const now = Date.parse('2026-11-30T12:01:30Z');
-  const run = { state: 'running', started: '2026-11-30T12:00:00Z', name: 'Flipcash', platform: 'ios' };
+  const run = { state: 'running', started: '2026-11-30T12:00:00Z', name: 'Example', platform: 'ios' };
   assert.equal(stateText(run, now), 'Building… 1:30');
   assert.equal(stateText({ ...run, canceling: true }, now), 'Canceling… 1:30');
   assert.equal(stateText({ ...run, state: 'succeeded', ended: '2026-11-30T12:02:10Z' }, now), 'Ready to install · built in 2:10');
   assert.equal(stateText({ state: 'failed', error: 'exit status 65' }), 'Failed: exit status 65');
   assert.equal(stateText({ state: 'exploded' }), '');
-  assert.equal(jobTitle(run), 'Flipcash · iOS');
+  assert.equal(jobTitle(run), 'Example · iOS');
   assert.equal(jobTitle({}), 'Build');
   assert.equal(jobStateClass('__proto__'), 'state-other');
   assert.equal(shortState({ state: 'running' }), 'Building');

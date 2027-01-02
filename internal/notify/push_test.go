@@ -229,7 +229,7 @@ func TestSendEncryptsAndSigns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := Message{Title: "Flipcash is ready to install", Body: "2026.11.3 (272.1130.1344) · main · iOS", URL: "https://mac.example.ts.net:18471/c/k/?job=j1", Tag: "j1", Urgent: true}
+	m := Message{Title: "Example is ready to install", Body: "2026.11.3 (272.1130.1344) · main · iOS", URL: "https://mac.example.ts.net:18471/c/k/?job=j1", Tag: "j1", Urgent: true}
 	sent, err := p.Send(context.Background(), m, "")
 	if err != nil || sent != 2 {
 		t.Fatalf("sent %d, %v", sent, err)
@@ -332,7 +332,7 @@ func TestNtfy(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Message{
-		Title: "Flipcash is ready to install", Body: "2026.11.3 (272.1130.1344) · main · iOS",
+		Title: "Example is ready to install", Body: "2026.11.3 (272.1130.1344) · main · iOS",
 		URL: "https://mac.example.ts.net:18471/c/k/?job=j1", Install: "https://mac.example.ts.net:18471/i/b/",
 		Tag: "j1", Urgent: true,
 	}
@@ -381,17 +381,17 @@ func TestNtfy(t *testing.T) {
 
 func TestMessage(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, builds.ConfigFile), []byte(`{"version": 1, "name": "flipcash", "label": "Flipcash", "android": {"steps": [["true"]], "apk": "a.apk"}}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, builds.ConfigFile), []byte(`{"version": 1, "name": "example", "label": "Example", "android": {"steps": [["true"]], "apk": "a.apk"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	n := New(Config{Base: "https://mac.example.ts.net:18471", PageKey: func() (string, error) { return "pagekeypagekeypagekeypagek", nil }})
 	ended := time.Now()
 	ok := jobs.Info{
 		ID: "jabc", State: jobs.Succeeded, Project: dir, Ref: "feat/x", Platform: "ios", Ended: &ended,
-		Result: json.RawMessage(`{"name": "Flipcash", "version": "2026.11.3", "buildNumber": "272.1", "key": "buildkeybuildkeybuildkeybu", "links": {"page": "https://mac.example.ts.net:18471/i/buildkeybuildkeybuildkeybu/"}}`),
+		Result: json.RawMessage(`{"name": "Example", "version": "2026.11.3", "buildNumber": "272.1", "key": "buildkeybuildkeybuildkeybu", "links": {"page": "https://mac.example.ts.net:18471/i/buildkeybuildkeybuildkeybu/"}}`),
 	}
 	m, sent := n.Message(ok)
-	if !sent || m.Title != "Flipcash is ready to install" || m.Body != "2026.11.3 (272.1) · feat/x · iOS" || m.Failed {
+	if !sent || m.Title != "Example is ready to install" || m.Body != "2026.11.3 (272.1) · feat/x · iOS" || m.Failed {
 		t.Errorf("succeeded: %+v", m)
 	}
 	if m.URL != "https://mac.example.ts.net:18471/c/pagekeypagekeypagekeypagek/?build=buildkeybuildkeybuildkeybu&job=jabc" {
@@ -404,7 +404,7 @@ func TestMessage(t *testing.T) {
 	// A failure has no build: the name comes from .slipway.json.
 	bad := jobs.Info{ID: "jdef", State: jobs.Failed, Project: dir, Platform: "android", Error: "exit status 1\nFAILURE: Build failed"}
 	m, sent = n.Message(bad)
-	if !sent || m.Title != "Flipcash build failed" || m.Body != "Android · exit status 1" || !m.Failed || m.Install != "" {
+	if !sent || m.Title != "Example build failed" || m.Body != "Android · exit status 1" || !m.Failed || m.Install != "" {
 		t.Errorf("failed: %+v", m)
 	}
 	if m.URL != "https://mac.example.ts.net:18471/c/pagekeypagekeypagekeypagek/?job=jdef" {

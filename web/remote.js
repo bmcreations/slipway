@@ -108,7 +108,7 @@ export function jobStateClass(state) {
   return FINAL.has(state) || state === 'queued' || state === 'running' ? 'state-' + state : 'state-other';
 }
 
-// jobTitle is "Flipcash · iOS".
+// jobTitle is "Example · iOS".
 export function jobTitle(j) {
   const p = j.platform || (j.build && j.build.platform);
   return [j.name || 'Build', p ? platformName(p) : ''].filter(Boolean).join(' · ');
