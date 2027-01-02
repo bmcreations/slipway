@@ -67,7 +67,10 @@ type BuildProject struct {
 type BuildProjectsResponse struct {
 	Projects []BuildProject `json:"projects"`
 	// PublicBase is the origin the links are built on.
-	PublicBase string `json:"publicBase"`
+	PublicBase   string       `json:"publicBase"`
+	PublicStatus PublicStatus `json:"publicStatus"`
+	ConfigError  string       `json:"configError,omitempty"`
+	ServerURL    string       `json:"serverURL,omitempty"`
 }
 
 // ProjectRekeyResponse is POST /api/builds/projects/{name}/rekey: the
@@ -505,6 +508,10 @@ func (s *Server) serveLog(w http.ResponseWriter, b builds.Build) {
 }
 
 func serveQR(w http.ResponseWriter, link string) {
+	if link == "" {
+		writeError(w, http.StatusServiceUnavailable, "install links are off")
+		return
+	}
 	png, err := qrcode.Encode(link, qrcode.Medium, 512)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "%v", err)
@@ -518,7 +525,8 @@ func serveQR(w http.ResponseWriter, link string) {
 // listProjects is GET /api/builds/projects: each name builds were uploaded
 // under, with its newest build per platform and its project link.
 func (s *Server) listProjects(w http.ResponseWriter) {
-	resp := BuildProjectsResponse{Projects: []BuildProject{}, PublicBase: s.base}
+	state := s.public.Load()
+	resp := BuildProjectsResponse{Projects: []BuildProject{}, PublicBase: state.base, PublicStatus: state.status, ConfigError: s.configError, ServerURL: s.serverURL}
 	for _, name := range s.store.Projects() {
 		p := BuildProject{Name: name, Label: s.projectLabel(name), Platforms: []string{}}
 		if key, err := s.keys.Key(name); err != nil {

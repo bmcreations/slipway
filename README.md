@@ -37,13 +37,34 @@ a `manifest.plist` and serves a folder over HTTPS until someone stops it.
   app and hand back its link, and optionally install it on a device loupe
   drives.
 
-## Quick start
+## Install with Loupe
+
+If you already run `slipway serve`, [move your existing builds](docs/loupe.md#moving-from-standalone)
+before uploading anything. A new install keeps ten unpinned builds per project
+and platform.
+
+```sh
+loupe ext add slipway
+```
+
+Open **Builds** in Loupe’s drawer. Slipway uses Loupe’s Tailscale certificate
+for install links. Without one you can still upload and browse builds.
+[Add a project](docs/loupe.md#projects) to allow build jobs.
+
+The extension doesn’t install a shell command. For `slipway build`, `mcp`,
+`remote` and `projects`, use Go 1.26 and run these commands.
+
+```sh
+git clone https://github.com/bmcreations/slipway && cd slipway
+go install ./cmd/slipway
+```
+
+## Run standalone
 
 You need Go 1.26, Xcode for iOS builds, and a Mac on a
 [Tailscale](https://tailscale.com) tailnet with HTTPS certificates turned on.
 
 ```sh
-git clone https://github.com/bmcreations/slipway && cd slipway
 go install ./cmd/slipway
 
 # A certificate for this Mac's tailnet name.
@@ -54,7 +75,9 @@ slipway serve \
   -cert mac.example.ts.net.crt -key mac.example.ts.net.key
 ```
 
-Then add a `.slipway.json` to an app's repository:
+## First build
+
+With either setup, add a `.slipway.json` to an app's repository:
 
 ```json
 {
@@ -75,7 +98,7 @@ and build it from anywhere in that repository:
 slipway build
 ```
 
-It ends with `OK https://mac.example.ts.net:18471/i/...`. Open that link on a
+With install links enabled it ends with `OK https://mac.example.ts.net:18471/i/...`. Open that link on a
 phone on the same tailnet.
 
 ## Docs

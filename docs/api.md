@@ -30,7 +30,7 @@ See [security.md](security.md#the-loopback-api) for why.
 | GET | `/api/builds/{id}/qr.png` | a QR code of the build's page link |
 | POST, DELETE | `/api/builds/{id}/pin` | pin or unpin; the build |
 | POST | `/api/builds/{id}/rekey` | a new install key, so old links stop working; the build |
-| GET | `/api/builds/projects` | `{"projects": [...], "publicBase": "..."}` |
+| GET | `/api/builds/projects` | `{"projects": [...], "publicBase": "...", "publicStatus": {"ready": true, "reason": ""}}` |
 | GET | `/api/builds/projects/{name}/qr.png` | a QR code of the project link |
 | POST | `/api/builds/projects/{name}/rekey` | a new project key; `{"project", "link"}` |
 | GET | `/api/status` | `{"sources": [...], "errors": [...]}` |
@@ -44,8 +44,16 @@ See [security.md](security.md#the-loopback-api) for why.
 | GET | `/api/remote/qr.png` | a QR code of that link |
 | POST | `/api/remote/rekey` | a new page key, dropping every Web Push subscription; `{"link": "..."}` |
 
-A project route answers 404 for a name with no builds. The `/api/remote/`
-routes answer 404 when serve has no `-project`, since the page is off.
+A project route answers 404 for a name with no builds. In managed mode,
+`GET /api/builds/projects` also returns `configError` when a configuration
+error disables jobs and `serverURL` when Loupe assigns a different
+loopback address. Use `serverURL` as `SLIPWAY_SERVER` for shell commands.
+
+When install links are off, the remote link and QR routes return 503 with
+`publicStatus.reason`. You can still revoke the old key and subscriptions.
+`POST /api/remote/rekey` returns `{"link": "", "reason": "..."}` in that
+case. With links available, the remote routes return 404 if there are no
+projects to build.
 
 ### A build
 

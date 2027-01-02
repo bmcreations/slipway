@@ -773,7 +773,7 @@ func TestPin(t *testing.T) {
 func TestProjects(t *testing.T) {
 	e := newEnv(t, 0)
 	w := e.do(t, httptest.NewRequest(http.MethodGet, "/api/builds/projects", nil))
-	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"projects":[],"publicBase":"`+testBase+`"}` {
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"projects":[],"publicBase":"`+testBase+`","publicStatus":{"ready":true,"reason":""}}` {
 		t.Fatalf("no projects: %d %s", w.Code, w.Body)
 	}
 
@@ -950,5 +950,22 @@ func TestNewChecksConfig(t *testing.T) {
 	s, err := New(Config{Store: st, Keys: keys, PublicBase: testBase})
 	if err != nil || s.keep != builds.DefaultKeep || s.maxUpload != builds.DefaultMaxUploadBytes {
 		t.Fatalf("defaults: %v %+v", err, s)
+	}
+}
+
+func TestChangingPublicBase(t *testing.T) {
+	e := newEnv(t, 0)
+	for range 2 {
+		e.s.SetPublic("", "not ready")
+	}
+	b := e.uploadIOS(t)
+	if b.Links.Page != "" || strings.Count(e.logs.String(), "not ready") != 1 {
+		t.Fatal(b.Links, e.logs.String())
+	}
+	e.s.SetPublic(testBase, "")
+	w := e.do(t, httptest.NewRequest("GET", "/api/builds/projects", nil))
+	var res BuildProjectsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || len(res.Projects) != 1 || !res.PublicStatus.Ready || res.Projects[0].Latest.IOS.Links.Page != testBase+"/i/"+b.Key+"/" {
+		t.Fatalf("%s %v", w.Body, err)
 	}
 }

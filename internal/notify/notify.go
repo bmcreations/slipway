@@ -73,7 +73,7 @@ func (n *Notifier) JobFinished(info jobs.Info) {
 
 // Send sends m every way serve was set up for.
 func (n *Notifier) Send(ctx context.Context, m Message) {
-	if n.cfg.Push != nil && n.cfg.Push.Count() > 0 {
+	if n.cfg.Base != "" && n.cfg.Push != nil && n.cfg.Push.Count() > 0 {
 		if sent, err := n.cfg.Push.Send(ctx, m, ""); err != nil || sent > 0 {
 			n.cfg.Logf("notify: %s: push sent to %d (%v)", m.Tag, sent, err)
 		}
@@ -161,7 +161,9 @@ func (n *Notifier) Message(info jobs.Info) (Message, bool) {
 			v = strings.TrimSpace(v + " (" + res.BuildNumber + ")")
 		}
 		parts = append(parts, v, ref, PlatformName(info.Platform))
-		m.Install = res.Links.Page
+		if n.cfg.Base != "" {
+			m.Install = res.Links.Page
+		}
 	} else {
 		m.Title = app + " build failed"
 		m.Failed = true
@@ -169,7 +171,7 @@ func (n *Notifier) Message(info jobs.Info) (Message, bool) {
 		parts = append(parts, ref, PlatformName(info.Platform), first)
 	}
 	m.Body = clip(join(parts), 240)
-	if n.cfg.PageKey != nil {
+	if n.cfg.Base != "" && n.cfg.PageKey != nil {
 		if key, err := n.cfg.PageKey(); err == nil {
 			m.URL = JobURL(n.cfg.Base, key, info.ID, res.Key)
 		} else {

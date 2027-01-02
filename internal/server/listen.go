@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net/http"
 	"os"
@@ -56,6 +57,12 @@ func (c *CertFiles) load() error {
 	pair, err := tls.LoadX509KeyPair(c.certPath, c.keyPath)
 	if err != nil {
 		return fmt.Errorf("--cert and --key: %w", err)
+	}
+	if pair.Leaf == nil {
+		pair.Leaf, err = x509.ParseCertificate(pair.Certificate[0])
+		if err != nil {
+			return err
+		}
 	}
 	c.cert, c.certMod, c.keyMod = &pair, cs.ModTime(), ks.ModTime()
 	return nil

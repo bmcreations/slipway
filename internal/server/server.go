@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bmcreations/slipway/internal/builds"
 	"github.com/bmcreations/slipway/internal/jobs"
@@ -27,7 +28,8 @@ type Config struct {
 	StatusDir string
 	// PublicBase is the https origin every link is built on, such as
 	// https://mac.example.ts.net:18471. A request's Host never is.
-	PublicBase string
+	PublicBase             string
+	ConfigError, ServerURL string
 	// Keep is how many unpinned builds a project keeps per platform.
 	Keep int
 	// MaxUpload bounds one uploaded IPA or APK.
@@ -48,15 +50,16 @@ type Config struct {
 
 // Server serves the API handler and the open handler from one store.
 type Server struct {
-	store      *builds.Store
-	keys       *builds.ProjectKeys
-	statusDir  string
-	base       string
-	keep       int
-	maxUpload  int64
-	jobs       *jobs.Runner
-	logf       func(string, ...any)
-	openMisses *missLimiter
+	store                  *builds.Store
+	keys                   *builds.ProjectKeys
+	statusDir              string
+	public                 atomic.Pointer[publicState]
+	configError, serverURL string
+	keep                   int
+	maxUpload              int64
+	jobs                   *jobs.Runner
+	logf                   func(string, ...any)
+	openMisses             *missLimiter
 
 	remote         *builds.KeyFile
 	remoteFetch    bool
@@ -73,15 +76,16 @@ func New(cfg Config) (*Server, error) {
 		return nil, errors.New("server: a store and project keys are required")
 	}
 	base, err := PublicBase(cfg.PublicBase)
-	if err != nil {
+	if err != nil && cfg.PublicBase != "" {
 		return nil, err
 	}
 	s := &Server{
-		store: cfg.Store, keys: cfg.Keys, statusDir: cfg.StatusDir, base: base,
+		store: cfg.Store, keys: cfg.Keys, statusDir: cfg.StatusDir, configError: cfg.ConfigError, serverURL: cfg.ServerURL,
 		keep: cfg.Keep, maxUpload: cfg.MaxUpload, jobs: cfg.Jobs, logf: cfg.Logf,
 		openMisses: newMissLimiter(), statusSeen: map[string]string{},
 		remote: cfg.Remote, remoteFetch: cfg.RemoteFetch, push: cfg.Push,
 	}
+	s.public.Store(&publicState{base, PublicStatus{Ready: base != "", Reason: ""}})
 	if s.jobs != nil {
 		s.remoteProjects = remoteProjects(s.jobs.Projects())
 	}
@@ -118,8 +122,31 @@ func PublicBase(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
+type PublicStatus struct {
+	Ready  bool   `json:"ready"`
+	Reason string `json:"reason"`
+}
+
+type publicState struct {
+	base   string
+	status PublicStatus
+}
+
+// SetPublic publishes the origin and its availability as one snapshot.
+func (s *Server) SetPublic(base, reason string) {
+	next := &publicState{base, PublicStatus{Ready: base != "", Reason: reason}}
+	if *s.public.Swap(next) == *next {
+		return
+	}
+	if base != "" {
+		s.logf("slipway: install links on %s", base)
+	} else {
+		s.logf("%s", reason)
+	}
+}
+
 // Base is the origin links are built on.
-func (s *Server) Base() string { return s.base }
+func (s *Server) Base() string { return s.public.Load().base }
 
 // BuildLinks are a build's install links. None of them needs a
 // credential: the key in the path is the credential (open.go).
@@ -141,10 +168,19 @@ type BuildInfo struct {
 	Links BuildLinks `json:"links"`
 }
 
-func (s *Server) keyLink(key string) string { return s.base + "/i/" + key + "/" }
+func (s *Server) keyLink(key string) string {
+	base := s.Base()
+	if base == "" {
+		return ""
+	}
+	return base + "/i/" + key + "/"
+}
 
 func (s *Server) links(b builds.Build) BuildLinks {
 	page := s.keyLink(b.Key)
+	if page == "" {
+		return BuildLinks{}
+	}
 	l := BuildLinks{Page: page, File: page + b.AppFile()}
 	if b.Platform == builds.IOS {
 		l.Manifest = page + "manifest.plist"
