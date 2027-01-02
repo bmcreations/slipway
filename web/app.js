@@ -257,6 +257,15 @@ async function refresh(force = false) {
     const view = JSON.stringify([projects, builds, status]);
     if (force || view !== lastView) {
       lastView = view;
+      for (const [id, message] of [
+        ['config-error', projects.configError],
+        ['public-status', !projects.configError && projects.publicStatus?.reason],
+        ['server-url', projects.serverURL && 'Set SLIPWAY_SERVER=' + projects.serverURL + ' in your shell.'],
+      ]) {
+        const line = document.getElementById(id);
+        line.hidden = !message;
+        line.textContent = message || '';
+      }
       render((projects && projects.projects) || [], builds || [], status || {});
     }
     document.getElementById('updated').textContent = 'Updated ' + new Date().toLocaleTimeString();

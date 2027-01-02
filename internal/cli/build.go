@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -264,7 +264,7 @@ func buildAndUpload(ctx context.Context, o buildOptions, stdout, stderr io.Write
 	if err != nil {
 		return err
 	}
-	if !o.noVerify {
+	if !o.noVerify && up.Links.Page != "" {
 		fmt.Fprintf(stderr, "==> fetch %s as a phone would, with no credential\n", up.Links.Page)
 		if err := verifyLinks(ctx, publicClient(), up.BuildInfo, artifact); err != nil {
 			return fmt.Errorf("uploaded as %s, but its link fails: %w", up.ID, err)
@@ -291,6 +291,12 @@ func buildAndUpload(ctx context.Context, o buildOptions, stdout, stderr io.Write
 		}
 	}
 
+	if up.Links.Page == "" {
+		fmt.Fprintf(stderr, "stored, no install link: %s\n", projects.PublicStatus.Reason)
+		if !o.json {
+			return nil
+		}
+	}
 	if o.json {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")

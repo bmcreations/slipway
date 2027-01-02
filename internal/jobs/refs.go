@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -101,7 +100,7 @@ func (r *Runner) Fetch(ctx context.Context, project string) error {
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, r.git, "-C", project, "fetch", "--prune", "--quiet")
 	// No prompt: serve has no terminal to answer one on.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(childEnv(), "GIT_TERMINAL_PROMPT=0")
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {

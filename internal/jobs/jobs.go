@@ -17,7 +17,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -263,7 +262,7 @@ func New(cfg Config) (*Runner, error) {
 	// prune forgets the ones whose directories are now gone.
 	for p := range r.projects {
 		if top, err := r.gitTop(context.Background(), p); err == nil {
-			_ = exec.Command(r.git, "-C", top, "worktree", "prune").Run()
+			_, _ = r.gitOut(context.Background(), top, "worktree", "prune")
 		}
 	}
 	return r, nil

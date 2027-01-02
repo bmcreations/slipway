@@ -22,7 +22,7 @@ can install or start a build without signing in to anything.
 | `-addr` | `127.0.0.1:18470` | API address. Must be loopback. |
 | `-public-url` | required | The HTTPS origin install links are built on, e.g. `https://mac.example.ts.net:18471`. Every link and QR code uses it; slipway never builds a link from a request's `Host`. |
 | `-public-addr` | the host of `-public-url`, resolved, with its port | Where the install listener binds. Resolving the tailnet name binds the tailnet address only, not every interface. |
-| `-cert`, `-key` | required | The certificate and key for `-public-url`'s host. Read in place at startup; never copied. |
+| `-cert`, `-key` | required | The certificate and key for `-public-url`'s host. Slipway reads both files in place and reloads a renewed pair. |
 | `-data` | `~/Library/Application Support/slipway` | Holds `builds/`, `keys.json`, `status/`, `jobs/`, `remote.key` and `push/`. Created 0700. |
 | `-project` | none | A directory holding a `.slipway.json` that build jobs may build. Repeat it for each repository. With none, every job is refused. See [api.md](api.md#build-jobs). |
 | `-worktrees` | `~/Library/Caches/slipway/worktrees` | Where a job with a `ref` checks its commit out. Each job's worktree is removed when it ends; ones left by a crash are removed at the next start. |
@@ -47,7 +47,8 @@ tailscale cert mac.example.ts.net
 ```
 
 The certificate lasts 90 days. Run `tailscale cert` again before it expires,
-then restart slipway, which reads the files only at startup.
+writing to the same paths. On a new TLS connection Slipway checks for changes
+at most once every five seconds and reloads the pair without a restart.
 
 Any port works. An iPhone was tested installing from `:18471` as well as from
 `:443`, so slipway doesn't need `tailscale serve` or a privileged port.

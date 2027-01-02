@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -60,7 +60,7 @@ var (
 	binErr  error
 )
 
-// slipwayBinary is this package built into a binary, once per test run:
+// slipwayBinary is the root command built into a binary, once per test run:
 // the build tool runs it as its child.
 func slipwayBinary(t *testing.T) string {
 	t.Helper()
@@ -71,7 +71,7 @@ func slipwayBinary(t *testing.T) string {
 			return
 		}
 		binPath = filepath.Join(dir, "slipway")
-		out, err := exec.Command("go", "build", "-o", binPath, ".").CombinedOutput()
+		out, err := exec.Command("go", "build", "-o", binPath, "../..").CombinedOutput()
 		if err != nil {
 			binErr = fmt.Errorf("go build: %v\n%s", err, out)
 		}

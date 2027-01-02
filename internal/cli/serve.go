@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -28,6 +28,7 @@ import (
 // serveOptions is what `slipway serve` was asked for.
 type serveOptions struct {
 	addr, publicURL, publicAddr string
+	configError, serverURL      string
 	cert, key, data             string
 	keep                        int
 	maxUpload                   int64
@@ -244,64 +245,17 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 // serve runs both listeners and the loupe registration until ctx ends,
 // then unregisters and shuts down.
 func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(string, ...any)) error {
-	if err := os.MkdirAll(o.data, 0o700); err != nil {
-		return err
-	}
-	store, err := builds.NewStore(filepath.Join(o.data, "builds"))
+	lock, err := lockData(o.data)
 	if err != nil {
 		return err
 	}
-	keys, err := builds.NewProjectKeys(filepath.Join(o.data, "keys.json"))
+	defer lock.Close()
+	app, err := openApp(o, logf)
 	if err != nil {
 		return err
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("find slipway's own binary for build jobs: %w", err)
-	}
-	remoteKey, err := builds.NewKeyFile(filepath.Join(o.data, "remote.key"))
-	if err != nil {
-		return err
-	}
-	subject := o.pushSubject
-	if subject == "" {
-		subject = o.publicURL
-	}
-	push, err := notify.NewPush(filepath.Join(o.data, "push"), subject, logf)
-	if err != nil {
-		return err
-	}
-	var ntfy *notify.Ntfy
-	if o.ntfy != "" {
-		token, err := ntfyToken(o.ntfyTokenFile)
-		if err != nil {
-			return err
-		}
-		if ntfy, err = notify.NewNtfy(o.ntfy, token); err != nil {
-			return fmt.Errorf("--ntfy: %w", err)
-		}
-	}
-	notifier := notify.New(notify.Config{
-		Base: o.publicURL, PageKey: remoteKey.Key, Push: push, Ntfy: ntfy, Logf: logf,
-	})
-	// Server is set once the API listens: every job's upload goes to this
-	// serve, whatever the repository's .slipway.json names.
-	builder := &jobs.ExecBuilder{Exe: exe}
-	runner, err := jobs.New(jobs.Config{
-		Projects: o.projects, LogDir: filepath.Join(o.data, "jobs"), WorktreeDir: o.worktrees,
-		Builder: builder, Logf: logf, OnFinish: notifier.JobFinished,
-	})
-	if err != nil {
-		return fmt.Errorf("--project: %w", err)
-	}
-	srv, err := server.New(server.Config{
-		Store: store, Keys: keys, StatusDir: filepath.Join(o.data, "status"),
-		PublicBase: o.publicURL, Keep: o.keep, MaxUpload: o.maxUpload, Jobs: runner, Logf: logf,
-		Remote: remoteKey, RemoteFetch: o.remoteFetch, Push: push,
-	})
-	if err != nil {
-		return err
-	}
+
+	srv, builder, runner := app.srv, app.builder, app.runner
 	certs, err := server.LoadCertFiles(o.cert, o.key, logf)
 	if err != nil {
 		return err
@@ -342,38 +296,14 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	go func() { errc <- fmt.Errorf("API listener: %w", apiSrv.Serve(apiLn)) }()
 	go func() { errc <- fmt.Errorf("install-link listener: %w", pubSrv.ServeTLS(pubLn, "", "")) }()
 
-	var reg *loupereg.Registrar
-	regDone := make(chan struct{})
-	regCtx, regCancel := context.WithCancel(ctx)
-	defer regCancel()
-	if o.loupe != "" {
-		reg = &loupereg.Registrar{
-			Loupe: o.loupe,
-			Ext:   loupereg.Extension{Name: "slipway", URL: apiURL, Label: "Builds", Page: "/"},
-			Token: loupereg.TokenSource(o.loupeTokenFile, o.loupeTokenExplicit),
-			Logf:  logf,
-		}
-		go func() { defer close(regDone); reg.Run(regCtx) }()
-	} else {
-		close(regDone)
-		fmt.Fprintln(stdout, "slipway: loupe registration off")
-	}
-
+	unregister := register(ctx, o, apiURL, loupereg.TokenSource(o.loupeTokenFile, o.loupeTokenExplicit), logf)
 	var runErr error
 	select {
 	case <-ctx.Done():
 		logf("slipway: shutting down")
 	case runErr = <-errc:
 	}
-	regCancel()
-	<-regDone
-	if reg != nil {
-		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := reg.Unregister(uctx); err != nil {
-			logf("loupe: unregister: %v", err)
-		}
-		cancel()
-	}
+	unregister()
 	// Jobs end first: each build is stopped, and every event stream sends
 	// its last event and closes, so none holds the HTTP shutdown open and
 	// no build outlives serve.
@@ -404,4 +334,105 @@ func ntfyToken(file string) (string, error) {
 	}
 	line, _, _ := strings.Cut(string(raw), "\n")
 	return strings.TrimSpace(line), nil
+}
+
+type application struct {
+	srv     *server.Server
+	builder *jobs.ExecBuilder
+	runner  *jobs.Runner
+}
+
+func openApp(o serveOptions, logf func(string, ...any)) (*application, error) {
+	store, err := builds.NewStore(filepath.Join(o.data, "builds"))
+	if err != nil {
+		return nil, err
+	}
+	keys, err := builds.NewProjectKeys(filepath.Join(o.data, "keys.json"))
+	if err != nil {
+		return nil, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find slipway's own binary for build jobs: %w", err)
+	}
+	remoteKey, err := builds.NewKeyFile(filepath.Join(o.data, "remote.key"))
+	if err != nil {
+		return nil, err
+	}
+	subject := o.pushSubject
+	if subject == "" {
+		subject = o.publicURL
+	}
+	push, err := notify.NewPush(filepath.Join(o.data, "push"), subject, logf)
+	if err != nil {
+		return nil, err
+	}
+	var ntfy *notify.Ntfy
+	if o.ntfy != "" {
+		token, err := ntfyToken(o.ntfyTokenFile)
+		if err != nil {
+			return nil, err
+		}
+		if ntfy, err = notify.NewNtfy(o.ntfy, token); err != nil {
+			return nil, fmt.Errorf("--ntfy: %w", err)
+		}
+	}
+	var srv *server.Server
+	onFinish := func(info jobs.Info) {
+		base := srv.Base()
+		if base == "" {
+			return
+		}
+		notify.New(notify.Config{Base: base, PageKey: remoteKey.Key, Push: push, Ntfy: ntfy, Logf: logf}).JobFinished(info)
+	}
+	// Server is set once the API listens: every job's upload goes to this
+	// serve, whatever the repository's .slipway.json names.
+	builder := &jobs.ExecBuilder{Exe: exe}
+	runner, err := jobs.New(jobs.Config{
+		Projects: o.projects, LogDir: filepath.Join(o.data, "jobs"), WorktreeDir: o.worktrees,
+		Builder: builder, Logf: logf, OnFinish: onFinish,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("--project: %w", err)
+	}
+	srv, err = server.New(server.Config{
+		Store: store, Keys: keys, StatusDir: filepath.Join(o.data, "status"),
+		PublicBase: o.publicURL, ConfigError: o.configError, ServerURL: o.serverURL, Keep: o.keep, MaxUpload: o.maxUpload, Jobs: runner, Logf: logf,
+		Remote: remoteKey, RemoteFetch: o.remoteFetch, Push: push,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &application{srv, builder, runner}, nil
+}
+
+func register(ctx context.Context, o serveOptions, apiURL string, token func() (string, error), logf func(string, ...any)) func() {
+	var reg *loupereg.Registrar
+	regDone := make(chan struct{})
+	regCtx, regCancel := context.WithCancel(ctx)
+
+	if o.loupe != "" {
+		reg = &loupereg.Registrar{
+			Loupe: o.loupe,
+			Ext:   loupereg.Extension{Name: "slipway", URL: apiURL, Label: "Builds", Page: "/"},
+			Token: token,
+			Logf:  logf,
+		}
+		go func() { defer close(regDone); reg.Run(regCtx) }()
+	} else {
+		close(regDone)
+		logf("slipway: loupe registration off")
+	}
+
+	return func() {
+		regCancel()
+		<-regDone
+		if reg != nil {
+			uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if err := reg.Unregister(uctx); err != nil {
+				logf("loupe: unregister: %v", err)
+			}
+			cancel()
+		}
+	}
 }

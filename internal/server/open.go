@@ -117,6 +117,10 @@ func (s *Server) OpenHandler() http.Handler {
 
 func (s *Server) serveOpen(w http.ResponseWriter, r *http.Request) {
 	setOpenHeaders(w)
+	if s.Base() == "" {
+		http.NotFound(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/c/") {
 		s.serveRemote(w, r)
 		return

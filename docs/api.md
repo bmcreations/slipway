@@ -30,7 +30,7 @@ See [security.md](security.md#the-loopback-api) for why.
 | GET | `/api/builds/{id}/qr.png` | a QR code of the build's page link |
 | POST, DELETE | `/api/builds/{id}/pin` | pin or unpin; the build |
 | POST | `/api/builds/{id}/rekey` | a new install key, so old links stop working; the build |
-| GET | `/api/builds/projects` | `{"projects": [...], "publicBase": "..."}` |
+| GET | `/api/builds/projects` | `{"projects": [...], "publicBase": "...", "publicStatus": {"ready": true, "reason": ""}}` |
 | GET | `/api/builds/projects/{name}/qr.png` | a QR code of the project link |
 | POST | `/api/builds/projects/{name}/rekey` | a new project key; `{"project", "link"}` |
 | GET | `/api/status` | `{"sources": [...], "errors": [...]}` |

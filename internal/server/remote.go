@@ -301,7 +301,7 @@ func (s *Server) checkRemoteWrite(r *http.Request) string {
 	if r.Header.Get(RequestHeader) != "1" {
 		return "send the header " + RequestHeader + ": 1 with every request other than GET and HEAD"
 	}
-	if o := r.Header.Get("Origin"); o != "" && o != s.base {
+	if o := r.Header.Get("Origin"); o != "" && o != s.Base() {
 		return "origin " + o + " is not this page's"
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
@@ -523,7 +523,7 @@ func (s *Server) serveRemotePush(w http.ResponseWriter, r *http.Request, route, 
 		m := notify.Message{
 			Title: "Notifications are on",
 			Body:  "slipway will tell you here when a build finishes.",
-			URL:   s.base + "/c/" + key + "/", Tag: "slipway-test",
+			URL:   s.Base() + "/c/" + key + "/", Tag: "slipway-test",
 		}
 		if _, err := s.push.Send(ctx, m, req.Endpoint); err != nil {
 			s.logf("remote: push test from %s: %v", addr, err)
@@ -539,7 +539,7 @@ type RemoteLinkResponse struct {
 	Link string `json:"link"`
 }
 
-func (s *Server) remoteLink(key string) string { return s.base + "/c/" + key + "/" }
+func (s *Server) remoteLink(key string) string { return s.Base() + "/c/" + key + "/" }
 
 // serveRemoteLinkAPI is /api/remote/link, /api/remote/qr.png and
 // /api/remote/rekey, on loopback.
@@ -554,6 +554,10 @@ func (s *Server) serveRemoteLinkAPI(w http.ResponseWriter, r *http.Request, op s
 		return
 	}
 	if !allow(w, r, method) {
+		return
+	}
+	if st := s.public.Load(); !st.status.Ready {
+		writeError(w, http.StatusServiceUnavailable, "%s", st.status.Reason)
 		return
 	}
 	if !s.remoteOn() {

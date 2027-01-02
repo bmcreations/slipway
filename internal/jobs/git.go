@@ -18,6 +18,7 @@ import (
 func (r *Runner) gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, r.git, append([]string{"-C", dir}, args...)...)
+	cmd.Env = childEnv()
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
@@ -65,6 +66,7 @@ func (r *Runner) checkout(ctx context.Context, j *job, log io.Writer) (wt, rel s
 	wt = filepath.Join(r.wtDir, j.id)
 	fmt.Fprintf(log, "==> check out %s (%s) in %s\n", j.ref, short(j.commit), wt)
 	cmd := exec.CommandContext(ctx, r.git, "-C", top, "worktree", "add", "--detach", "--end-of-options", wt, j.commit)
+	cmd.Env = childEnv()
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Run(); err != nil {
 		os.RemoveAll(wt)

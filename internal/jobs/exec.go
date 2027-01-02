@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -62,6 +64,7 @@ func (b *ExecBuilder) Build(ctx context.Context, s Spec, log io.Writer) (json.Ra
 	}
 	stdout := &cappedBuffer{max: maxBuildStdout}
 	cmd := exec.Command(b.Exe, b.Args(s)...)
+	cmd.Env = childEnv()
 	cmd.Stdin = nil
 	cmd.Stdout = stdout
 	cmd.Stderr = log
@@ -126,4 +129,16 @@ func (c *cappedBuffer) Bytes() []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]byte(nil), c.buf.Bytes()...)
+}
+
+// childEnv is shared by build commands and Git, which can run repository hooks.
+func childEnv() []string {
+	env := os.Environ()
+	out := env[:0]
+	for _, v := range env {
+		if !strings.HasPrefix(v, "LOUPE_") && !strings.HasPrefix(v, "SLIPWAY_NTFY_TOKEN=") {
+			out = append(out, v)
+		}
+	}
+	return out
 }

@@ -72,7 +72,7 @@ loupe's origin while `Host` is slipway's own address. The API guard checks
 `Host` and the `X-Slipway-Request` header, not `Origin`, which is why the
 proxied page's writes still pass.
 
-slipway reads loupe's token to register. It never forwards that token, and
+Slipway reads Loupe’s token to register and, in managed mode, to read the TLS paths. It never forwards that token, and
 nothing slipway serves contains it.
 
 ## Builds
@@ -82,12 +82,27 @@ a `.slipway.json` change as you would a Makefile change.
 
 `slipway serve` runs `slipway build` too, as a job, when `POST /api/jobs` asks
 (see [api.md](api.md#build-jobs)). It runs as the user serve runs as, with
-serve's environment. What limits it:
+a filtered environment.
+
+Managed Slipway captures Loupe’s token and removes every `LOUPE_*` variable
+at startup. Both modes strip `LOUPE_*` and `SLIPWAY_NTFY_TOKEN` from build
+jobs and Git subprocesses, including hooks. Running `slipway build` directly
+in a shell keeps that shell’s environment.
+
+**This isn’t a sandbox.** A build runs as your user and can still read
+Loupe’s token file. Only allow repositories whose code you trust.
+No HTTP route edits the project list. Otherwise anyone with Loupe’s
+token could choose a repository and run its commands on the Mac.
+
+Both modes lock the data directory before opening the store. If another
+copy holds the lock, standalone exits. Managed Slipway reports the owner’s
+PID, refuses writes and retries every 30 seconds. Older binaries don’t
+take this lock. Stop them before switching modes.
 
 - **Only listed repositories.** A job names a project, and serve builds it
-  only if that directory is one it was started with `-project` for. Both
+  only if that directory appears in managed `projects` or standalone `-project`. Both
   sides are compared after resolving symlinks, as whole paths, never by
-  prefix. With no `-project`, every job is refused. A request can't name a
+  prefix. An empty list refuses every job. A request can't name a
   config file, a command or an upload server: each job uploads to the serve
   that ran it, whatever the repository's `server` says.
 - **Checked inputs.** `ref` must name a commit (`git rev-parse --verify`) and
