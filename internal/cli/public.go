@@ -44,11 +44,31 @@ func loupePaths(ctx context.Context, client *http.Client, origin, token string) 
 	if res.StatusCode != 200 {
 		return "", "", fmt.Errorf("loupe config HTTP %d", res.StatusCode)
 	}
-	var config struct{ TLSCert, TLSKey struct{ Value string } }
+	var config struct {
+		Fields []struct {
+			Name  string
+			Value json.RawMessage
+		}
+	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&config); err != nil {
 		return "", "", err
 	}
-	return config.TLSCert.Value, config.TLSKey.Value, nil
+	var cert, key string
+	for _, f := range config.Fields {
+		var dest *string
+		switch f.Name {
+		case "tlsCert":
+			dest = &cert
+		case "tlsKey":
+			dest = &key
+		default:
+			continue
+		}
+		if err := json.Unmarshal(f.Value, dest); err != nil {
+			return "", "", fmt.Errorf("invalid %s: %w", f.Name, err)
+		}
+	}
+	return cert, key, nil
 }
 
 var tsName = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*\.)+ts\.net$`)

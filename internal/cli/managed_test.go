@@ -208,3 +208,17 @@ func TestManagedAPI(t *testing.T) {
 		})
 	}
 }
+
+func TestLoupeConfigFields(t *testing.T) {
+	loupe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/config" || r.Header.Get("Authorization") != "Bearer test" {
+			t.Error("expected authenticated config read")
+		}
+		io.WriteString(w, `{"fields":[{"name":"bonjour","value":false},{"name":"tlsCert","value":"/tmp/test.crt","fileValue":""},{"name":"tlsKey","value":"/tmp/test.key","source":"flag"}]}`)
+	}))
+	defer loupe.Close()
+	cert, key, err := loupePaths(t.Context(), loupe.Client(), loupe.URL, "test")
+	if err != nil || cert != "/tmp/test.crt" || key != "/tmp/test.key" {
+		t.Fatalf("cert %q key %q: %v", cert, key, err)
+	}
+}
