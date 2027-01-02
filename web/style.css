@@ -45,7 +45,6 @@ body {
   max-width: 760px;
   margin: 0 auto;
 }
-.bar #updated { margin-left: auto; }
 h1 { font-size: 22px; margin: 0; }
 h2 { font-size: 17px; margin: 0; }
 main { max-width: 760px; margin: 0 auto; padding: 0 16px 32px; }

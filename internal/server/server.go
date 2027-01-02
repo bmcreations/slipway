@@ -1,7 +1,6 @@
-// Package server is slipway's HTTP side: the build API, the Builds page and
-// the board view on a loopback listener, and the install links (/i/) and
-// the board link (/b/) on a TLS listener a phone can reach. One Server
-// holds the store and serves both handlers.
+// Package server is slipway's HTTP side: the build API, the job API and
+// the Builds page on a loopback listener, and the install links (/i/) on a TLS listener a
+// phone can reach. One Server holds the store and serves both handlers.
 package server
 
 import (
@@ -16,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/bmcreations/slipway/internal/builds"
+	"github.com/bmcreations/slipway/internal/jobs"
 )
 
 // Config is what a Server serves from.
@@ -31,12 +31,10 @@ type Config struct {
 	Keep int
 	// MaxUpload bounds one uploaded IPA or APK.
 	MaxUpload int64
+	// Jobs runs builds for /api/jobs. Nil: the routes answer 404.
+	Jobs *jobs.Runner
 	// Logf writes a log line. Nil means log.Printf.
 	Logf func(format string, args ...any)
-	// Board is what the board view reads, and BoardKey the key in its
-	// /b/ link. Both nil means the board view is off.
-	Board    BoardSource
-	BoardKey *builds.KeyFile
 }
 
 // Server serves the API handler and the open handler from one store.
@@ -47,10 +45,9 @@ type Server struct {
 	base       string
 	keep       int
 	maxUpload  int64
+	jobs       *jobs.Runner
 	logf       func(string, ...any)
 	openMisses *missLimiter
-	board      BoardSource
-	boardKey   *builds.KeyFile
 
 	statusMu   sync.Mutex
 	statusSeen map[string]string
@@ -61,18 +58,14 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Store == nil || cfg.Keys == nil {
 		return nil, errors.New("server: a store and project keys are required")
 	}
-	if (cfg.Board == nil) != (cfg.BoardKey == nil) {
-		return nil, errors.New("server: the board view needs both a board and a board key, or neither")
-	}
 	base, err := PublicBase(cfg.PublicBase)
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{
 		store: cfg.Store, keys: cfg.Keys, statusDir: cfg.StatusDir, base: base,
-		keep: cfg.Keep, maxUpload: cfg.MaxUpload, logf: cfg.Logf,
+		keep: cfg.Keep, maxUpload: cfg.MaxUpload, jobs: cfg.Jobs, logf: cfg.Logf,
 		openMisses: newMissLimiter(), statusSeen: map[string]string{},
-		board: cfg.Board, boardKey: cfg.BoardKey,
 	}
 	if s.keep <= 0 {
 		s.keep = builds.DefaultKeep

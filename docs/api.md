@@ -1,6 +1,6 @@
 # HTTP API
 
-The Builds page and `slipway build` use these routes. They answer on the API
+The Builds page, `slipway build` and `slipway mcp` use these routes. They answer on the API
 listener (`-addr`, default `http://127.0.0.1:18470`) and, through loupe's
 proxy, under `/api/ext/slipway/`. Install links are a separate listener; see
 [installing.md](installing.md).
@@ -13,8 +13,7 @@ proxy, under `/api/ext/slipway/`. Install links are a separate listener; see
   `X-Slipway-Request: 1`, or it gets 403. A cross-site form can't set it.
 - **No CORS.** OPTIONS gets 405, and no `Access-Control-*` header is ever sent.
 - **Errors** are `{"error": "..."}`. An unknown route is 404; a wrong method is
-  405 with `Allow`. The only redirect is `/board` to `board/`, relative so it
-  works under loupe's proxy too.
+  405 with `Allow`. No route redirects.
 
 See [security.md](security.md#the-loopback-api) for why.
 
@@ -36,20 +35,13 @@ See [security.md](security.md#the-loopback-api) for why.
 | POST | `/api/builds/projects/{name}/rekey` | a new project key; `{"project", "link"}` |
 | GET | `/api/status` | `{"sources": [...], "errors": [...]}` |
 | PUT, DELETE | `/api/status/{source}` | replace or remove one source's status |
-| GET | `/board/` | the board view; see [board.md](board.md) |
-| GET | `/board/t/{message id}` | one thread on the board |
-| GET | `/api/board` | the last read of the board: `{"snapshot": {...}, "staleSince", "error"}` |
-| GET | `/api/board/link` | `{"link": "https://<public host>/b/<key>/"}` |
-| GET | `/api/board/qr.png` | a QR code of the board link |
-| POST | `/api/board/rekey` | a new board key, so the old link stops working; `{"link"}` |
+| GET | `/api/jobs` | `{"jobs": [...], "projects": [...]}`: build jobs, newest first, and the projects serve builds |
+| POST | `/api/jobs` | start a build job (below). **202** |
+| GET | `/api/jobs/{id}?wait=` | one job, with the end of its log |
+| DELETE | `/api/jobs/{id}?wait=` | cancel a job; the job |
+| GET | `/api/jobs/{id}/events` | the job as a stream of server-sent events |
 
 A project route answers 404 for a name with no builds.
-
-Without `-board-url`, the `/api/board` routes answer 404 with an error saying
-how to turn the view on, and `/board/` says the same as a page.
-`snapshot` is null until the first read works. `staleSince` and `error` are
-there only while reads are failing; `snapshot` then holds the last read that
-worked, if one has.
 
 ### A build
 
@@ -123,6 +115,84 @@ curl -sS http://127.0.0.1:18470/api/builds?project=example\&platform=ios \
   -F file=@Example.ipa \
   -F 'meta={"version":"1.4","buildNumber":"272","configuration":"Debug"}'
 ```
+
+## Build jobs
+
+`slipway serve` can run `slipway build -json` itself, as a job, for the
+repositories it was started with `-project` for. The job runs on the Mac
+serve runs on, with serve's environment, and uploads to that serve. With no
+`-project`, every job is refused.
+
+`POST /api/jobs` takes one JSON object:
+
+| Field | |
+| --- | --- |
+| `project` | The directory holding the app's `.slipway.json`, as an absolute path. Required. It must be one of serve's `-project` directories, compared after resolving symlinks. |
+| `ref` | A branch, tag or commit. Optional. With one, the commit it names now is checked out, detached, in a new worktree under `-worktrees`, built there, and the worktree is removed when the job ends. Without one, the build runs in `project` as it is, uncommitted changes included. |
+| `platform` | `ios` or `android`. Optional when `.slipway.json` has one recipe. |
+| `configuration` | iOS only: an Xcode configuration to build instead of the recipe's. An Android recipe names its variant in its own steps. |
+| `verify` | Fetch the install link the way a phone would after the upload. Default `true`. |
+
+Any other field is refused. A job with a `ref` builds only what git tracks:
+files such as `local.properties` or a signing file that the repository
+ignores are not in the worktree, and the build sees a detached checkout, so
+its `branch` is empty.
+
+The answer is the job, with `Location: /api/jobs/{id}`:
+
+```json
+{
+  "id": "jq3k7xvb2mzr5tew4",
+  "state": "queued",
+  "project": "/Users/you/dev/example",
+  "ref": "main", "commit": "6dc6277b…",
+  "platform": "ios",
+  "verify": true,
+  "created": "2026-11-30T13:15:01Z",
+  "elapsedSeconds": 0
+}
+```
+
+`state` is `queued`, `running`, `succeeded`, `failed` or `canceled`. A project
+runs one job at a time; the others wait as `queued`, in order. Once the job
+has started it carries `started`, once it ends `ended`. A `succeeded` job's
+`result` is what `slipway build -json` printed: the build, `pruned`, and the
+project's link as `projectLink`. A `failed` job's `error` says how the build
+ended, with the last lines of its log. `GET /api/jobs/{id}` adds `logTail`.
+
+`?wait=` on `GET` and `DELETE /api/jobs/{id}` holds the answer up to that many
+seconds (0 to 50) for the job to finish. `DELETE` stops the build and every
+process it started; a job that already finished is left as it is.
+
+| Status | Means |
+| --- | --- |
+| 202 | queued |
+| 400 | the body's shape is wrong: not one JSON object, an unknown field, no `project`, a bad platform or configuration, or a `ref` that names no commit |
+| 403 | `project` isn't one of serve's `-project` directories |
+| 404 | no such job. Jobs live in memory: they end when serve restarts, and serve keeps the last 50 finished ones. A serve started without the job API answers 404 for `/api/jobs` too. |
+| 429 | 64 jobs are already queued |
+| 503 | serve is shutting down |
+
+`GET /api/jobs/{id}/events` is a `text/event-stream` of the job from its
+start:
+
+| Event | `data` |
+| --- | --- |
+| `state` | the job, each time its state changes |
+| `log` | one line of the build's log |
+| `done` | the finished job, with `result` or `error`; the stream then closes |
+| `error` | `{"error": "..."}` when the job was dropped from the kept ones mid-stream; the stream then closes |
+
+A stream opened on a finished job replays its log and sends `done` at once.
+
+```sh
+curl -sS http://127.0.0.1:18470/api/jobs -H 'X-Slipway-Request: 1' \
+  -d '{"project": "/Users/you/dev/example", "platform": "ios"}'
+curl -sSN http://127.0.0.1:18470/api/jobs/<id>/events
+```
+
+When serve stops, it cancels every queued and running job, and each open
+stream gets its `done` event before serve exits.
 
 ## Status
 

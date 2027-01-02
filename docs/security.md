@@ -31,60 +31,14 @@ gate applies: a development or ad hoc build installs only on devices listed in
 its provisioning profile. An APK has no such gate; anyone with the link and
 tailnet access can install it.
 
-The listener answers only `GET` and `HEAD` under `/i/`, and under `/b/` when
-the board view is on. Every other path is a 404, including the page and the
-API.
-
-## The board link
-
-With `-board-url` set (see [board.md](board.md)), the same listener serves the
-board view at `https://<public host>/b/<key>/`. Its key is made the same way
-as an install key, and it is the only check.
-
-- **It reads the whole board.** The page shows what the `vercel` CLI's
-  account can read, and `t/<message id>` under the link opens any thread by
-  ID, so whoever holds the link and can reach the listener can read every
-  channel, private ones included.
-- **Testers are on the tailnet too.** Install links go to people testing a
-  build, so others may be able to reach the listener. Reaching it isn't
-  enough without the board link, but keep the board link out of anywhere an
-  install link goes.
-- **One key, replaceable.** `slipway board rekey` replaces it, and the old
-  link 404s at once. There is no MCP tool for it.
-- **Same limits as install links.** A wrong key is a 404 and counts toward the
-  5 unknown keys a minute per address. Logs show only the key's first four
-  characters. The pages send the same headers, with a Content-Security-Policy
-  that allows no script, and board text renders through `html/template`,
-  which escapes it.
-- **Nothing on the page writes.** The view runs only the CLI's read verbs,
-  and the page's filters never reach the CLI. The one board write slipway
-  makes is `slipway board mirror -apply`'s: one `github=` label per issue it
-  opens.
-
-## The board mirror
-
-`slipway board mirror` copies a channel's tasks to GitHub issues, which may be
-public (see [board.md](board.md#copying-a-channel-to-github)). A public issue
-can be read and indexed before anyone deletes it, so the mirror errs toward
-sending less.
-
-- **Off unless the repository says so.** Only a `board.mirror` block in the
-  repository's own `.slipway.json` turns it on, and it names one channel and
-  one repository.
-- **Text only.** The issue gets the task's text and no labels, IDs, author or
-  board links. `@name` loses its `@`.
-- **Held, not sent.** Text with a tailnet name or address, a slipway link, a
-  board message ID, an email address, the board's URL or another channel's
-  name is reported and never sent.
-- **Nothing without a plan.** A run without `-apply` changes nothing.
-  `-apply` acts only on a plan's entries whose task text still hashes the
-  same, and decides each one again from a fresh read.
-- **No MCP tool.** An agent can't publish an issue through slipway.
+The listener answers only `GET` and `HEAD` under `/i/`. Every other path is a
+404, including the page and the API.
 
 ## The loopback API
 
 The API listener (`127.0.0.1:18470`) has no token, so any process running on
-the Mac can list builds, read their keys, upload or delete. That is the same
+the Mac can list builds, read their keys, upload or delete, and start a build
+of any repository serve was started with `-project` for. That is the same
 reach as any process that can read your files, which already includes the
 keys. The listener refuses to bind a non-loopback address.
 
@@ -122,14 +76,36 @@ nothing slipway serves contains it.
 
 ## Builds
 
-`slipway build` runs `.slipway.json`'s commands in your shell, as you. The
-server never runs a command. Review a `.slipway.json` change as you would a
-Makefile change.
+`slipway build` runs `.slipway.json`'s commands in your shell, as you. Review
+a `.slipway.json` change as you would a Makefile change.
 
-`slipway mcp` runs `slipway build` for the directory a client names, so an MCP
-client that can call `build` can run any `.slipway.json` on the Mac, as you.
-That is the reach of an agent that can already run a shell command, but a
-client set to approve every tool will start builds without asking.
+`slipway serve` runs `slipway build` too, as a job, when `POST /api/jobs` asks
+(see [api.md](api.md#build-jobs)). It runs as the user serve runs as, with
+serve's environment. What limits it:
+
+- **Only listed repositories.** A job names a project, and serve builds it
+  only if that directory is one it was started with `-project` for. Both
+  sides are compared after resolving symlinks, as whole paths, never by
+  prefix. With no `-project`, every job is refused. A request can't name a
+  config file, a command or an upload server: each job uploads to the serve
+  that ran it, whatever the repository's `server` says.
+- **Checked inputs.** `ref` must name a commit (`git rev-parse --verify`) and
+  can't start with `-`; `configuration` must look like an Xcode configuration
+  name; an unknown field in the request is refused.
+- **Refs build in a throwaway worktree.** A job with a `ref` checks the commit
+  out, detached, in its own worktree under serve's `-worktrees` directory,
+  and removes it when the job ends. The repository's own working tree and
+  branch are never touched. Files git doesn't track, such as
+  `local.properties` or a signing file, are not in that worktree.
+- **The same reach as the API.** The job routes sit behind the loopback,
+  `Host` and `X-Slipway-Request` checks above, so a process on the Mac can
+  start a build of a listed repository, and so can anyone who holds loupe's
+  token when loupe proxies slipway's API. A listed repository's
+  `.slipway.json` is code serve will run.
+
+`slipway mcp`'s build tools call that job API, so an MCP client that can call
+`build` can build any listed repository. A client set to approve every tool
+will start builds without asking.
 
 The server checks each upload before keeping it: an IPA must be a zip holding
 `Payload/<name>.app/Info.plist` and no AppleDouble (`._`) files, an APK a zip
@@ -144,7 +120,3 @@ provider and keeps in its session history. A link is a bearer secret for one
 build or one project. It still only works from your tailnet, but treat a
 transcript that holds one as you would the link itself, and `rekey` a project
 whose link went somewhere it shouldn't.
-
-`board_link` puts the board link in the transcript the same way. It reads the
-whole board, so if a transcript holding it went somewhere it shouldn't, run
-`slipway board rekey`.

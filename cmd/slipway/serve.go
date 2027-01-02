@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -19,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bmcreations/slipway/internal/board"
 	"github.com/bmcreations/slipway/internal/builds"
+	"github.com/bmcreations/slipway/internal/jobs"
 	"github.com/bmcreations/slipway/internal/loupereg"
 	"github.com/bmcreations/slipway/internal/server"
 )
@@ -33,8 +32,20 @@ type serveOptions struct {
 	maxUpload                   int64
 	loupe, loupeTokenFile       string
 	loupeTokenExplicit          bool
-	boardURL, vercel            string
-	boardRefresh                time.Duration
+	// projects are the directories POST /api/jobs may build, each holding
+	// a .slipway.json.
+	projects  stringList
+	worktrees string
+}
+
+// stringList is a flag that may be given more than once.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ", ") }
+
+func (l *stringList) Set(v string) error {
+	*l = append(*l, v)
+	return nil
 }
 
 // lookupHost resolves --public-url's host when --public-addr is not given.
@@ -48,6 +59,16 @@ func defaultDataDir() string {
 		return filepath.Join(dir, "slipway")
 	}
 	return "slipway"
+}
+
+// defaultWorktreeDir is under the user's cache directory, whose path has no
+// space: some build scripts break on one, and the default data directory,
+// under Application Support, has one.
+func defaultWorktreeDir() string {
+	if dir, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(dir, "slipway", "worktrees")
+	}
+	return filepath.Join(os.TempDir(), "slipway-worktrees")
 }
 
 func defaultLoupeTokenFile() string {
@@ -71,9 +92,8 @@ func parseServeFlags(args []string, stderr io.Writer) (serveOptions, error) {
 	fs.Int64Var(&o.maxUpload, "max-upload", builds.DefaultMaxUploadBytes, "largest IPA or APK accepted, in bytes")
 	fs.StringVar(&o.loupe, "loupe", "https://localhost:18456", `loupe to register with as an extension; "" turns registration off`)
 	fs.StringVar(&o.loupeTokenFile, "loupe-token-file", defaultLoupeTokenFile(), "loupe's token (LOUPE_TOKEN wins unless this is set)")
-	fs.StringVar(&o.boardURL, "board-url", "", "Vercel Board to show at /board/, as `vercel board whoami --json` prints it (default: board view off)")
-	fs.StringVar(&o.vercel, "vercel", "vercel", "vercel CLI the board view reads the board through")
-	fs.DurationVar(&o.boardRefresh, "board-refresh", board.DefaultRefresh, "how often the board view reads the board again")
+	fs.Var(&o.projects, "project", "directory holding a .slipway.json that POST /api/jobs may build; repeat for more (none: every job is refused)")
+	fs.StringVar(&o.worktrees, "worktrees", defaultWorktreeDir(), "directory a job with a ref checks its commit out in, one per serve")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: slipway serve --public-url https://HOST:PORT --cert FILE --key FILE [flags]")
 		fs.PrintDefaults()
@@ -117,37 +137,15 @@ func parseServeFlags(args []string, stderr io.Writer) (serveOptions, error) {
 			return o, usagef("--loupe %q: %v", o.loupe, err)
 		}
 	}
-	if o.boardURL != "" {
-		if err := board.CheckURL(o.boardURL); err != nil {
-			return o, usagef("--board-url %q: %v", o.boardURL, err)
+	for _, p := range o.projects {
+		if !filepath.IsAbs(p) {
+			return o, usagef("--project %q: want an absolute path", p)
 		}
-		if o.boardRefresh < 10*time.Second {
-			return o, usagef("--board-refresh: at least 10s; each refresh runs several vercel calls")
-		}
+	}
+	if !filepath.IsAbs(o.worktrees) {
+		return o, usagef("--worktrees %q: want an absolute path", o.worktrees)
 	}
 	return o, nil
-}
-
-// lookPath finds the vercel CLI. Tests replace it.
-var lookPath = exec.LookPath
-
-// openBoard is the board view's cache and key, or nil, nil when
-// --board-url is not given. A vercel CLI that cannot be found fails serve;
-// one that cannot read the board yet is only logged by the cache's first
-// refresh, which runs after the listeners are up.
-func openBoard(o serveOptions, logf func(string, ...any)) (*board.Cache, *builds.KeyFile, error) {
-	if o.boardURL == "" {
-		return nil, nil, nil
-	}
-	bin, err := lookPath(o.vercel)
-	if err != nil {
-		return nil, nil, fmt.Errorf("--vercel %q: %w; the board view reads the board through the vercel CLI", o.vercel, err)
-	}
-	key, err := builds.NewKeyFile(filepath.Join(o.data, "board.key"))
-	if err != nil {
-		return nil, nil, err
-	}
-	return board.NewCache(&board.Client{Bin: bin, URL: o.boardURL}, o.boardRefresh, logf), key, nil
 }
 
 // checkLoopback refuses an API address another machine could reach: the
@@ -231,18 +229,24 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	if err != nil {
 		return err
 	}
-	cache, boardKey, err := openBoard(o, logf)
+	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return fmt.Errorf("find slipway's own binary for build jobs: %w", err)
 	}
-	cfg := server.Config{
+	// Server is set once the API listens: every job's upload goes to this
+	// serve, whatever the repository's .slipway.json names.
+	builder := &jobs.ExecBuilder{Exe: exe}
+	runner, err := jobs.New(jobs.Config{
+		Projects: o.projects, LogDir: filepath.Join(o.data, "jobs"), WorktreeDir: o.worktrees,
+		Builder: builder, Logf: logf,
+	})
+	if err != nil {
+		return fmt.Errorf("--project: %w", err)
+	}
+	srv, err := server.New(server.Config{
 		Store: store, Keys: keys, StatusDir: filepath.Join(o.data, "status"),
-		PublicBase: o.publicURL, Keep: o.keep, MaxUpload: o.maxUpload, Logf: logf,
-	}
-	if cache != nil {
-		cfg.Board, cfg.BoardKey = cache, boardKey
-	}
-	srv, err := server.New(cfg)
+		PublicBase: o.publicURL, Keep: o.keep, MaxUpload: o.maxUpload, Jobs: runner, Logf: logf,
+	})
 	if err != nil {
 		return err
 	}
@@ -272,23 +276,18 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	pubSrv.TLSConfig = certs.TLSConfig()
 
 	apiURL := "http://" + apiTCP.String()
+	builder.Server = apiURL
 	fmt.Fprintf(stdout, "slipway: API and Builds page on %s\n", apiURL)
 	fmt.Fprintf(stdout, "slipway: install links on %s (listening on %s)\n", srv.Base(), pubLn.Addr())
+	if projects := runner.Projects(); len(projects) > 0 {
+		fmt.Fprintf(stdout, "slipway: build jobs for %s\n", strings.Join(projects, ", "))
+	} else {
+		fmt.Fprintln(stdout, "slipway: build jobs off: no --project given")
+	}
 
 	errc := make(chan error, 2)
 	go func() { errc <- fmt.Errorf("API listener: %w", apiSrv.Serve(apiLn)) }()
 	go func() { errc <- fmt.Errorf("install-link listener: %w", pubSrv.ServeTLS(pubLn, "", "")) }()
-
-	boardDone := make(chan struct{})
-	boardCtx, boardCancel := context.WithCancel(ctx)
-	defer boardCancel()
-	if cache != nil {
-		fmt.Fprintf(stdout, "slipway: board view on %s/board/, read every %s\n", apiURL, cache.Interval())
-		go func() { defer close(boardDone); cache.Run(boardCtx) }()
-	} else {
-		close(boardDone)
-		fmt.Fprintln(stdout, "slipway: board view off (set --board-url)")
-	}
 
 	var reg *loupereg.Registrar
 	regDone := make(chan struct{})
@@ -314,9 +313,7 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 	case runErr = <-errc:
 	}
 	regCancel()
-	boardCancel()
 	<-regDone
-	<-boardDone
 	if reg != nil {
 		uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := reg.Unregister(uctx); err != nil {
@@ -324,6 +321,10 @@ func serve(ctx context.Context, o serveOptions, stdout io.Writer, logf func(stri
 		}
 		cancel()
 	}
+	// Jobs end first: each build is stopped, and every event stream sends
+	// its last event and closes, so none holds the HTTP shutdown open and
+	// no build outlives serve.
+	runner.Shutdown()
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, s := range []*http.Server{apiSrv, pubSrv} {

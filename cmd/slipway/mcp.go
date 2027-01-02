@@ -32,22 +32,18 @@ stdout, logs on stderr. A client runs it as the command "slipway mcp".
 
 flags:
   -server url  the slipway API (default: SLIPWAY_SERVER, then ` + builds.DefaultServer + `).
-               The build tool passes it on; without it, each build reads the
-               repository's .slipway.json first, as slipway build does
+               The build tools run each build as a job in that server
 `
 
 // mcpInstructions reach the model when a client connects.
 const mcpInstructions = `slipway keeps development builds of iOS and Android apps on this Mac, served by slipway serve, and gives each one an install link a phone can open.
 
-The build tool runs slipway build for an app repository in the background and answers at once with a job. Poll the job with build_status, which waits up to wait_seconds for it to finish, until its state is succeeded (result holds the build and its links), failed or canceled. build_cancel stops it.
+The build tool asks slipway serve to build an app repository as a job and answers at once with the job. Poll the job with build_status, which waits up to wait_seconds for it to finish, until its state is succeeded (result holds the build and its links), failed or canceled. build_cancel stops it. The job runs in slipway serve, so it goes on if this session ends.
 
-slipway does not install anything on a device. To install a build on a device or simulator, use loupe, giving it the build's file link.
-
-When slipway serve was started with -board-url, board_link answers the link a phone on the tailnet opens to read that Vercel Board. Anyone holding the link can read every channel on it, so give it only to the board's owner.`
+slipway does not install anything on a device. To install a build on a device or simulator, use loupe, giving it the build's file link.`
 
 // runMCP is `slipway mcp`: an MCP server on stdin and stdout. Nothing but
-// JSON-RPC may reach stdout, so each build runs with its stdout captured
-// and its stderr in a log file.
+// JSON-RPC may reach stdout.
 func runMCP(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -66,11 +62,6 @@ func runMCP(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	if err != nil {
 		return usageError{err}
 	}
-	jobs, err := newJobManager(*serverFlag)
-	if err != nil {
-		return err
-	}
-
 	// From here on, anything that prints to os.Stdout lands on stderr
 	// rather than in the middle of a JSON-RPC message.
 	out := stdout
@@ -79,31 +70,31 @@ func runMCP(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		defer func() { os.Stdout = out.(*os.File) }()
 	}
 	// SIGHUP too: a terminal that closes sends it to the client's group,
-	// and slipway mcp is in it. The builds have groups of their own, so
-	// they would outlive it.
+	// and slipway mcp is in it.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	ended, endSession := context.WithCancel(context.Background())
+	defer endSession()
 	in := &eofReader{r: os.Stdin, eof: make(chan struct{})}
 	t := &mcp.IOTransport{Reader: in, Writer: nopWriteCloser{out}}
+	api := newAPIClient(base)
 	ran := make(chan error, 1)
-	go func() { ran <- newMCPServer(newAPIClient(base), jobs).Run(ctx, t) }()
+	go func() { ran <- newMCPServer(api, newBuildTools(api, ended)).Run(ctx, t) }()
 
-	// The session is over at stdin EOF or a signal, and no build outlives
-	// it. Run waits for tool calls in flight, such as a build_status wait,
-	// and a client that follows its SIGTERM with a SIGKILL would orphan the
-	// builds, so they end first.
+	// The session is over at stdin EOF or a signal. Run waits for tool
+	// calls in flight, such as a build_status wait, so those end first.
+	// The builds are serve's and go on.
 	select {
 	case err = <-ran:
-		jobs.shutdown()
 	case <-ctx.Done():
-		jobs.shutdown()
+		endSession()
 		select {
 		case err = <-ran:
 		case <-time.After(5 * time.Second):
 			err = nil
 		}
 	case <-in.eof:
-		jobs.shutdown()
+		endSession()
 		err = <-ran
 	}
 	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
@@ -133,12 +124,12 @@ func (e *eofReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func newMCPServer(api *apiClient, jobs *jobManager) *mcp.Server {
+func newMCPServer(api *apiClient, bt *buildTools) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "slipway", Version: version}, &mcp.ServerOptions{
 		Instructions: mcpInstructions,
 	})
 	addAPITools(s, api)
-	addBuildTools(s, jobs)
+	addBuildTools(s, bt)
 	return s
 }
 
@@ -307,19 +298,6 @@ func addAPITools(s *mcp.Server, c *apiClient) {
 			return nil, server.StatusResponse{}, apiError(err)
 		}
 		return answer(st)
-	})
-
-	mcp.AddTool(s, &mcp.Tool{
-		Name: "board_link",
-		Description: "The board view's link: a page a phone on the tailnet opens to read the Vercel Board slipway serve shows. " +
-			"Fails when slipway serve runs without -board-url. Anyone holding the link can read every channel on the board.",
-		Annotations: readOnlyTool(),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, server.BoardLinkResponse, error) {
-		var l server.BoardLinkResponse
-		if err := c.get(ctx, "/api/board/link", &l); err != nil {
-			return nil, server.BoardLinkResponse{}, apiError(err)
-		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: l.Link}}}, l, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
